@@ -124,9 +124,7 @@ def requirements(inputs: dict, context: dict) -> dict:
                 "path": "runtime.available",
                 "op": "equals",
                 "value": True,
-                "message": (
-                    "TinyLLaVA Backend requires an available local runtime"
-                ),
+                "message": ("TinyLLaVA Backend requires an available local runtime"),
             }
         ],
     }
@@ -142,9 +140,7 @@ def plan_preflight(inputs: dict, context: dict) -> dict:
                 "id": "backend.import",
                 "phase": "backend_dependency",
                 "required": True,
-                "description": (
-                    "Import torch, Transformers, Pillow, and requests"
-                ),
+                "description": ("Import torch, Transformers, Pillow, and requests"),
                 "result_format": "text",
                 "process": _probe_process(
                     mode="dependency",
@@ -190,9 +186,7 @@ def plan_start(inputs: dict, context: dict) -> dict:
         {
             "host": host,
             "max_concurrent": max_concurrent,
-            "max_request_bytes": int(
-                parameters.get("max_request_bytes", 16777216)
-            ),
+            "max_request_bytes": int(parameters.get("max_request_bytes", 16777216)),
             "port": port,
         }
     )
@@ -222,9 +216,7 @@ def plan_start(inputs: dict, context: dict) -> dict:
         mode="dependency",
         payload=payload,
         env_patch=env_patch,
-        timeout_seconds=float(
-            parameters.get("dependency_probe_timeout_seconds", 45.0)
-        ),
+        timeout_seconds=float(parameters.get("dependency_probe_timeout_seconds", 45.0)),
     )
     return {
         "schema_version": "1.1",
@@ -233,14 +225,10 @@ def plan_start(inputs: dict, context: dict) -> dict:
         "shutdown": {
             "strategy": "signal",
             "signal": "SIGTERM",
-            "timeout_seconds": float(
-                parameters.get("shutdown_timeout_seconds", 15.0)
-            ),
+            "timeout_seconds": float(parameters.get("shutdown_timeout_seconds", 15.0)),
         },
         "readiness": {
-            "timeout_seconds": float(
-                parameters.get("ready_timeout_seconds", 900)
-            )
+            "timeout_seconds": float(parameters.get("ready_timeout_seconds", 900))
         },
         "attach": {
             "base_url": f"http://{host}:{port}/v1",

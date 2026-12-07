@@ -6,8 +6,8 @@ from typing import Any
 from jsonschema import Draft202012Validator
 
 from model_evaluation.core.errors import ConfigError
-from model_evaluation.core.serialization import json_loads_strict
 from model_evaluation.core.schema.formats import contract_format_checker
+from model_evaluation.core.serialization import json_loads_strict
 
 
 def adapter_user_config(client) -> dict[str, Any]:

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Transformers compatibility checks run inside the selected Backend Environment."""
+
 from __future__ import annotations
 
 import argparse
@@ -72,9 +73,7 @@ def _model(payload: dict) -> dict:
     mapping = AutoModelForCausalLM._model_mapping
     auto_map = getattr(config, "auto_map", None) or {}
     remote_class = (
-        auto_map.get("AutoModelForCausalLM")
-        if isinstance(auto_map, dict)
-        else None
+        auto_map.get("AutoModelForCausalLM") if isinstance(auto_map, dict) else None
     )
     local_class = mapping[type(config)] if type(config) in mapping else None
     if local_class is None and not remote_class:

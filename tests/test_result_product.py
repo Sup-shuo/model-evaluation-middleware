@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import json
+import sys
 import tempfile
 import unittest
-import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -41,9 +41,7 @@ class LmEvalResultProductTests(unittest.TestCase):
                     "acc_norm_stderr,none": 0.1,
                 }
             },
-            "group_subtasks": {
-                "leaderboard_bbh": ["bbh_boolean", "bbh_date"]
-            },
+            "group_subtasks": {"leaderboard_bbh": ["bbh_boolean", "bbh_date"]},
             "n-samples": {
                 "bbh_boolean": {"original": 250, "effective": 1},
                 "bbh_date": {"original": 250, "effective": 1},
@@ -62,7 +60,9 @@ class LmEvalResultProductTests(unittest.TestCase):
         }
         with tempfile.TemporaryDirectory() as td:
             Path(td, "result.json").write_text(json.dumps(raw), encoding="utf-8")
-            Path(td, "samples_bbh_boolean.jsonl").write_text('{"doc_id":0}\n', encoding="utf-8")
+            Path(td, "samples_bbh_boolean.jsonl").write_text(
+                '{"doc_id":0}\n', encoding="utf-8"
+            )
             result = lm_eval.normalize(
                 {
                     "raw_result_root": td,
@@ -75,15 +75,24 @@ class LmEvalResultProductTests(unittest.TestCase):
                             "mapping": {"acc_norm,none": "accuracy"},
                         },
                     },
-                    "run_metadata": {"run_id": "run", "model": "model", "benchmark": "bbh"},
+                    "run_metadata": {
+                        "run_id": "run",
+                        "model": "model",
+                        "benchmark": "bbh",
+                    },
                 },
                 {},
             )
 
         self.assertEqual(result["metrics"]["accuracy"]["value"], 0.5)
         self.assertEqual(result["breakdowns"]["summary"]["kind"], "group")
-        self.assertEqual(result["breakdowns"]["summary"]["native_metrics"]["acc_norm,none"]["value"], 0.5)
-        self.assertEqual(set(result["breakdowns"]["tasks"]), {"bbh_boolean", "bbh_date"})
+        self.assertEqual(
+            result["breakdowns"]["summary"]["native_metrics"]["acc_norm,none"]["value"],
+            0.5,
+        )
+        self.assertEqual(
+            set(result["breakdowns"]["tasks"]), {"bbh_boolean", "bbh_date"}
+        )
         self.assertNotIn("leaderboard_bbh", result["breakdowns"]["tasks"])
         boolean = result["breakdowns"]["tasks"]["bbh_boolean"]
         self.assertEqual(boolean["canonical_metrics"]["accuracy"]["value"], 1.0)
@@ -94,7 +103,9 @@ class LmEvalResultProductTests(unittest.TestCase):
         self.assertNotIn("stderr", boolean["metrics"]["acc_norm,none"])
         group = result["breakdowns"]["groups"]["leaderboard_bbh"]
         self.assertEqual(group["subtasks"], ["bbh_boolean", "bbh_date"])
-        self.assertEqual(result["sample_artifacts"][0]["media_type"], "application/x-ndjson")
+        self.assertEqual(
+            result["sample_artifacts"][0]["media_type"], "application/x-ndjson"
+        )
         self.assertNotIn("sha256", result["sample_artifacts"][0])
 
     def test_single_task_result_has_stable_empty_group_table(self):
@@ -109,13 +120,19 @@ class LmEvalResultProductTests(unittest.TestCase):
                 {
                     "raw_result_root": td,
                     "task": {"task_id": "task", "protocol_fingerprint": "p"},
-                    "run_metadata": {"run_id": "run", "model": "model", "benchmark": "task"},
+                    "run_metadata": {
+                        "run_id": "run",
+                        "model": "model",
+                        "benchmark": "task",
+                    },
                 },
                 {},
             )
         self.assertEqual(result["breakdowns"]["summary"]["kind"], "task")
         self.assertEqual(result["breakdowns"]["groups"], {})
-        self.assertEqual(result["breakdowns"]["tasks"]["task"]["sample_count"]["effective"], 100)
+        self.assertEqual(
+            result["breakdowns"]["tasks"]["task"]["sample_count"]["effective"], 100
+        )
         self.assertNotIn("sample_artifacts", result)
 
 

@@ -8,8 +8,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from model_evaluation.core.errors import ConfigError
+from model_evaluation.commands.adapters import check_adapter_root
 from model_evaluation.core.config.parsing import load_yaml_strict
+from model_evaluation.core.errors import ConfigError
+from model_evaluation.core.matrix_config import MatrixSchemas
 from model_evaluation.core.registry.adapter_registry import (
     AdapterRegistry,
     _adapter_process_env,
@@ -20,14 +22,11 @@ from model_evaluation.core.registry.plugin_discovery import (
     index_candidates,
 )
 from model_evaluation.core.schema.validator import SchemaStore
-from model_evaluation.core.matrix_config import MatrixSchemas
 from model_evaluation.environment_snapshot import (
     controller_environment_snapshot,
     requirements_lock_text,
 )
 from model_evaluation.onboarding import initialize_project
-from model_evaluation.commands.adapters import check_adapter_root
-
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE_ROOT = ROOT / "model_evaluation"
@@ -72,7 +71,7 @@ def _write_plugin(root: Path) -> Path:
     entry = directory / "adapter"
     entry.write_text(
         "#!/bin/sh\n"
-        "if [ \"$1\" = manifest ]; then\n"
+        'if [ "$1" = manifest ]; then\n'
         f"  printf '%s\\n' '{json.dumps(manifest, separators=(',', ':'))}'\n"
         "  exit 0\n"
         "fi\n"
@@ -113,7 +112,7 @@ class PluginAndOnboardingTests(unittest.TestCase):
         env = _adapter_process_env()
         self.assertEqual(
             Path(env["MODEL_EVAL_CONTROLLER_PYTHON"]),
-            Path(sys.executable).resolve(),
+            Path(sys.executable).absolute(),
         )
         entries = sorted((PACKAGE_ROOT / "adapters").glob("*/*/adapter"))
         self.assertTrue(entries)

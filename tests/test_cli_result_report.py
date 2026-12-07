@@ -64,6 +64,7 @@ class CliResultReportTests(unittest.TestCase):
 
     def test_guided_prompt_rejects_placeholder_default(self):
         from model_evaluation.commands.cli_app import _prompt_value
+
         with patch("builtins.input", return_value=""):
             with self.assertRaises(ConfigError):
                 _prompt_value("Models root", "/REPLACE_WITH_MODEL_ROOT")
@@ -103,13 +104,17 @@ class CliResultReportTests(unittest.TestCase):
                     return Executor()
 
             output = io.StringIO()
-            with patch(
-                "model_evaluation.commands.evaluate.build_check_report",
-                return_value={"ok": True},
-            ), patch(
-                "model_evaluation.commands.evaluate.write_run_report",
-                side_effect=OSError("projection disk unavailable"),
-            ), redirect_stdout(output):
+            with (
+                patch(
+                    "model_evaluation.commands.evaluate.build_check_report",
+                    return_value={"ok": True},
+                ),
+                patch(
+                    "model_evaluation.commands.evaluate.write_run_report",
+                    side_effect=OSError("projection disk unavailable"),
+                ),
+                redirect_stdout(output),
+            ):
                 code = run_automatic_evaluation(
                     App(),
                     system_config=None,

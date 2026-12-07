@@ -1,0 +1,44 @@
+"""Run EvalScope 1.10.0 with an invocation-local MMStar direct prompt."""
+
+import importlib
+import sys
+
+VERSION = "1.10.0"
+NATIVE_PROMPT = """Answer the following multiple choice question.
+The last line of your response should be of the following format:
+'ANSWER: [LETTER]' (without quotes)
+where [LETTER] is one of A,B,C,D. Think step by step before answering.
+
+{question}"""
+DIRECT_PROMPT = (
+    "{question}\nRespond directly, without explaining. Output exactly one line: "
+    "ANSWER: A (or B, C, D as appropriate)."
+)
+
+
+def native_runtime(version):
+    if version != VERSION:
+        raise RuntimeError(
+            f"MMStar requires EvalScope {VERSION}, got {version or 'unknown'}"
+        )
+    from evalscope.cli.cli import run_cmd
+
+    adapter = importlib.import_module("evalscope.benchmarks.mm_star.mm_star_adapter")
+    if adapter.MULT_CHOICE_PROMPT != NATIVE_PROMPT:
+        raise RuntimeError("unexpected EvalScope MMStar native prompt")
+    return adapter, run_cmd
+
+
+if __name__ == "__main__":
+    from importlib.metadata import version
+
+    adapter, run_cmd = native_runtime(version("evalscope"))
+    if sys.argv[1:2] != ["eval"] or sys.argv.count("--datasets") != 1:
+        raise SystemExit("MMStar direct wrapper requires an MMStar eval invocation")
+    dataset = sys.argv.index("--datasets")
+    if sys.argv[dataset + 1 : dataset + 2] != ["mm_star"] or (
+        len(sys.argv) > dataset + 2 and not sys.argv[dataset + 2].startswith("--")
+    ):
+        raise SystemExit("MMStar direct wrapper accepts only the mm_star dataset")
+    adapter.MULT_CHOICE_PROMPT = DIRECT_PROMPT
+    raise SystemExit(run_cmd())

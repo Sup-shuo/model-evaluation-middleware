@@ -10,8 +10,6 @@ after a complete second source-equivalence pass.
 
 from __future__ import annotations
 
-from component_retention import component_retention
-
 import argparse
 import builtins
 import gc
@@ -24,6 +22,8 @@ import sys
 import time
 from pathlib import Path
 from typing import Any
+
+from component_retention import component_retention
 
 _ORIGINAL_FIND_SPEC = importlib.util.find_spec
 
@@ -64,7 +64,6 @@ except ImportError:
 
     _CT_API = "legacy"
 from compressed_tensors.quantization import QuantizationScheme
-
 
 AUX_SUFFIXES = (
     ".weight_packed",
@@ -116,10 +115,14 @@ def read_tensor(locations: dict[str, Path], key: str) -> torch.Tensor:
         return handle.get_tensor(key)
 
 
-def decompress_weight(module_state: dict[str, torch.Tensor], scheme: QuantizationScheme) -> torch.Tensor:
+def decompress_weight(
+    module_state: dict[str, torch.Tensor], scheme: QuantizationScheme
+) -> torch.Tensor:
     if _CT_API == "new":
         return PackedQuantizationCompressor.decompress(module_state, scheme)["weight"]
-    return PackedQuantizationCompressor().decompress_weight(module_state, scheme.weights)
+    return PackedQuantizationCompressor().decompress_weight(
+        module_state, scheme.weights
+    )
 
 
 def source_value(
@@ -182,13 +185,17 @@ def main() -> int:
     if not source.is_dir() or not contract_path.is_file():
         raise RuntimeError("source directory or contract file is missing")
     if temporary.exists() or final.exists():
-        raise RuntimeError(f"temporary/final target already exists: {temporary} / {final}")
+        raise RuntimeError(
+            f"temporary/final target already exists: {temporary} / {final}"
+        )
     if temporary.parent != final.parent:
         raise RuntimeError("temporary and final must share a parent")
 
     source_config = load_json(source / "config.json")
     if source_config.get("architectures") != ["Qwen3_5ForConditionalGeneration"]:
-        raise RuntimeError(f"unsupported architecture: {source_config.get('architectures')}")
+        raise RuntimeError(
+            f"unsupported architecture: {source_config.get('architectures')}"
+        )
     quant = source_config.get("quantization_config")
     if not isinstance(quant, dict) or quant.get("quant_method") != "compressed-tensors":
         raise RuntimeError("source is not compressed-tensors")
@@ -209,7 +216,9 @@ def main() -> int:
 
     contract = load_json(contract_path)
     if contract.get("schema_version") != "1.0":
-        raise RuntimeError(f"unsupported contract schema_version: {contract.get('schema_version')!r}")
+        raise RuntimeError(
+            f"unsupported contract schema_version: {contract.get('schema_version')!r}"
+        )
     target_config = contract.get("config")
     tensor_contract = contract.get("tensors")
     if not isinstance(target_config, dict) or not isinstance(tensor_contract, dict):
@@ -223,7 +232,9 @@ def main() -> int:
         if not isinstance(descriptor, dict) or descriptor.get("dtype") != "BF16":
             raise RuntimeError(f"bad tensor contract for {key}")
         shape = descriptor.get("shape")
-        if not isinstance(shape, list) or not all(isinstance(dim, int) and dim >= 0 for dim in shape):
+        if not isinstance(shape, list) or not all(
+            isinstance(dim, int) and dim >= 0 for dim in shape
+        ):
             raise RuntimeError(f"bad tensor shape for {key}")
         target_shapes[str(key)] = tuple(shape)
 
@@ -309,10 +320,14 @@ def main() -> int:
             },
         )
         output_locations = build_tensor_index(temporary)
-        if set(output_locations) != set(target_shapes) or set(output_map) != set(target_shapes):
+        if set(output_locations) != set(target_shapes) or set(output_map) != set(
+            target_shapes
+        ):
             raise RuntimeError("serialized target key set mismatch")
         wrong = {
-            key for key, shard in output_locations.items() if output_map.get(key) != shard.name
+            key
+            for key, shard in output_locations.items()
+            if output_map.get(key) != shard.name
         }
         if wrong:
             raise RuntimeError(f"serialized index mismatch: {sorted(wrong)[:20]}")
@@ -324,7 +339,9 @@ def main() -> int:
             reference, kind = source_value(locations, packed_prefixes, scheme, key)
             if not torch.equal(reference, derived):
                 delta = float((reference.float() - derived.float()).abs().max())
-                raise RuntimeError(f"source equivalence mismatch for {key}: max_abs={delta}")
+                raise RuntimeError(
+                    f"source equivalence mismatch for {key}: max_abs={delta}"
+                )
             checked_direct += kind == "direct"
             checked_decompressed += kind == "decompressed"
             del reference, derived

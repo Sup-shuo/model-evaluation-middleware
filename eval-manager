@@ -13,6 +13,5 @@ os.environ.setdefault("MODEL_EVAL_PROJECT_ROOT", str(PROJECT_ROOT))
 
 from model_evaluation.cli import main
 
-
 if __name__ == "__main__":
     main()

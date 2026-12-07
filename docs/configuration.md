@@ -52,10 +52,21 @@ silently choose either framework. Hardware may be selected through
 only registered hardware profile, is used. Only selected profiles and their
 referenced environments enter the plan.
 
-One-run overrides in Evaluation take precedence over reusable Model and System
-defaults without modifying either catalog entry. Identity-changing fields such
-as model source, architecture, format, or quantization require a new Model ID
-instead of an override.
+The compiler resolves each field by scope. For parameter and environment
+conflicts, later entries take precedence:
+
+| Scope | From lowest to highest precedence |
+|---|---|
+| Backend parameters | Adapter defaults → System `profiles.backend.<profile>.parameters` → Evaluation `backend.parameters` → selected Model `backends.<adapter>` → Evaluation `models[].overrides.backend` |
+| Evaluator parameters | Evaluator preset → System `profiles.evaluator.<profile>.parameters` → Evaluation `evaluator.parameters` |
+| Backend or Evaluator environment | System profile `environment` → Evaluation `environments.<role>` → Model `environments.<role>` → Evaluation `models[].overrides.environments.<role>` |
+| Device selection (managed Backend) | System `profiles.hardware.<profile>.devices` exposes the pool → Evaluation `resources.devices` can subset or reorder it → Evaluation `models[].resources.device_count` takes the first N devices from that selection |
+
+Use `backend.parameters` for settings shared by the run; they do not replace an
+explicit Model loading requirement. If a specific Model needs to depart from
+that requirement for this run, put the setting in `models[].overrides.backend`
+instead of repeating it at both levels. Identity-changing fields such as model
+source, architecture, format, or quantization require a new Model ID.
 
 The CLI resolves configuration in this order:
 
@@ -73,6 +84,24 @@ The CLI resolves configuration in this order:
   per-model device counts, and temporary parameter overrides in Evaluation.
 - Put Dataset-to-framework behavior in Dataset/Binding Adapters and benchmark
   presets, not in machine profiles.
+
+For example, Model `context_length` declares the checkpoint's context capacity;
+vLLM `max_model_len` sets the context limit of the served instance. The
+[MMStar examples](mmstar.md) set the service limit in `backend.parameters` and
+the answer protocol and generation budget (`max_tokens`) in
+`evaluator.parameters`. They inherit vLLM's `language_model_only: false`
+default and select the vision-capable checkpoint separately through the Model
+catalog.
+
+Use `eval-manager plan --check-inputs` when freezing a managed vLLM plan for
+dispatch. The check reads the resolved model and tokenizer inputs and, for
+image-text workloads, the image processor configuration. It reads every indexed
+safetensors shard header, checks the mapped tensor keys and expected file length,
+and samples the payload tail without loading weights. The run entry points
+repeat the check before acquiring resource leases. The effective vLLM memory
+fraction must be in `(0, 1]`. Image-text workloads require
+`language_model_only: false` and a nonzero image allowance. A text workload can
+still set `language_model_only: true`.
 
 ## Environment isolation
 

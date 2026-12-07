@@ -53,6 +53,21 @@ is a MatrixPlan. Add `--render-summary` to write TXT and SVG views for successfu
 runs. A saved plan is immutable, so `--smoke` belongs on the earlier user-config
 command, not on `run-plan`.
 
+To overlap separate runs on one machine, export or select individual
+ExecutionPlans and start each with `run-plan <plan.json> --parallel`. Give the
+runs distinct devices, service ports, and writable `--results-root` and
+`--cache-root` directories. In offline mode, populate each cache with the
+required data first. Configured backend working directories and writable cache
+roots also need to be disjoint. If an adapter needs additional shared resources,
+its plan must claim them explicitly. Local tensor and data parallelism within
+a run use the devices frozen into that plan.
+
+All controllers on the machine must use the same host runtime directory and
+see the same devices, process namespace, and network namespace. A conflicting
+claim fails before starting a service. A default or older controller holds an
+exclusive host lease, so wait for that controller to finish before starting a
+parallel run. Matrix execution keeps its serial behavior.
+
 ## Matrix lifecycle
 
 | Command | Purpose |

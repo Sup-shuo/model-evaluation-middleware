@@ -4,16 +4,20 @@ import json
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
+from model_evaluation.sdk.evalscope_mmstar import answer_protocol, is_mmstar, max_tokens
 from model_evaluation.sdk.jsonutil import loads as json_loads
 from model_evaluation.sdk.manifest import load_manifest
-from model_evaluation.sdk.runtime import AdapterError
 from model_evaluation.sdk.openai_image import require_chat_image
+from model_evaluation.sdk.runtime import AdapterError
+
 if __package__:
-    from .predictions import validate_predictions
     from .completeness import validate_completeness
+    from .mmstar_scores import projection, reconcile
+    from .predictions import validate_predictions
 else:  # invoke.py imports impl as a standalone sibling.
-    from predictions import validate_predictions
     from completeness import validate_completeness
+    from mmstar_scores import projection, reconcile
+    from predictions import validate_predictions
 
 
 def requirements(i, c):
@@ -54,7 +58,9 @@ def _execution_env(cache_root, offline: bool) -> dict:
     if cache_root:
         root = Path(str(cache_root))
         if not root.is_absolute():
-            raise AdapterError("CONFIG_INVALID", "EvalScope cache_root must be absolute")
+            raise AdapterError(
+                "CONFIG_INVALID", "EvalScope cache_root must be absolute"
+            )
         env["set"]["EVALSCOPE_CACHE"] = str((root / "evalscope").resolve())
         env["set"]["MODELSCOPE_CACHE"] = str((root / "modelscope").resolve())
     if offline:
@@ -71,11 +77,21 @@ def _execution_env(cache_root, offline: bool) -> dict:
 def plan_preflight(i, c):
     evaluation = i["evaluation"]
     params = _parameters(evaluation)
+    max_tokens(params)
+    task = i.get("task")
+    if task is None and "mmstar_answer_protocol" in params:
+        # Doctor checks the selected environment without a bound task.
+        mmstar = answer_protocol(params)
+        _check_mmstar_executable(mmstar, params)
+    else:
+        mmstar = _check_mmstar_protocol(task or {}, params)
     payload = {
         "executable": str(params.get("executable") or "evalscope"),
         "expected_version": params.get("expected_version"),
         "task_id": (i.get("task") or {}).get("task_id"),
     }
+    if mmstar:
+        payload["mmstar_answer_protocol"] = mmstar["mode"]
     process = {
         "schema_version": "1.0",
         "argv": [
@@ -84,7 +100,9 @@ def plan_preflight(i, c):
             "--payload",
             json.dumps(payload, separators=(",", ":"), sort_keys=True),
         ],
-        "env_patch": _execution_env(i.get("cache_root") or c.get("cache_root"), bool(c.get("offline", False))),
+        "env_patch": _execution_env(
+            i.get("cache_root") or c.get("cache_root"), bool(c.get("offline", False))
+        ),
         "stdin": {"mode": "null"},
         "stdout": {"mode": "capture"},
         "stderr": {"mode": "capture"},
@@ -97,7 +115,9 @@ def plan_preflight(i, c):
 def _api_root(chat_url: str) -> str:
     parsed = urlsplit(str(chat_url))
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-        raise AdapterError("CONFIG_INVALID", "EvalScope requires an HTTP(S) Chat Completions URL")
+        raise AdapterError(
+            "CONFIG_INVALID", "EvalScope requires an HTTP(S) Chat Completions URL"
+        )
     suffix = "/chat/completions"
     path = parsed.path.rstrip("/")
     if not path.endswith(suffix):
@@ -110,15 +130,71 @@ def _api_root(chat_url: str) -> str:
 
 
 def _generation_config(params: dict) -> dict:
-    return {
+    config = {
         "temperature": float(params.get("temperature", 0.0)),
         "top_p": float(params.get("top_p", 1.0)),
         "top_k": int(params.get("top_k", 1)),
-        "max_tokens": int(params.get("max_tokens", 512)),
         "timeout": float(params.get("request_timeout", 300.0)),
         "retries": int(params.get("max_retries", 1)),
         "seed": int(params.get("seed", 42)),
     }
+    budget = max_tokens(params)
+    if budget is not None:
+        config["max_tokens"] = budget
+    return config
+
+
+def _check_mmstar_protocol(task, params):
+    if not is_mmstar(task):
+        return None
+    protocol = answer_protocol(params)
+    metadata = task.get("metadata") or {}
+    if metadata.get("mmstar_answer_protocol") != protocol:
+        raise AdapterError(
+            "CONFIG_INVALID", "MMStar answer protocol disagrees with the bound task"
+        )
+    if task.get("task_id") != "mm_star" or not isinstance(
+        metadata.get("evalscope_result_validation"), dict
+    ):
+        raise AdapterError(
+            "CONFIG_INVALID", "MMStar requires the mm_star task and completeness policy"
+        )
+    _check_mmstar_executable(protocol, params)
+    return protocol
+
+
+def _check_mmstar_executable(protocol, params):
+    if (
+        protocol["mode"] == "direct"
+        and params.get("executable", "evalscope") != "evalscope"
+    ):
+        raise AdapterError(
+            "CONFIG_INVALID",
+            "MMStar direct uses the selected environment's EvalScope Python CLI",
+        )
+
+
+def _mmstar_service_capacity(service, error_code):
+    length = service.get("context_length")
+    if type(length) is not int or length < 1:
+        raise AdapterError(
+            error_code, "MMStar serving context_length is missing or invalid"
+        )
+    metadata = service.get("metadata") or {}
+    evidence = metadata.get("capability_evidence")
+    source = evidence.get("context_length") if isinstance(evidence, dict) else None
+    source = source or metadata.get("context_length_evidence")
+    if source in ("observed_models", "observed_models_capped_by_configuration"):
+        return length, source
+    if (
+        service.get("ownership") == "managed"
+        and source != "declared_by_endpoint_profile"
+    ):
+        return length, source or "managed_service_descriptor"
+    raise AdapterError(
+        error_code,
+        "MMStar context_length requires observed capacity for an unmanaged service",
+    )
 
 
 def plan_evaluate(i, c):
@@ -126,6 +202,15 @@ def plan_evaluate(i, c):
     task = i["task"]
     evaluation = i["evaluation"]
     params = _parameters(evaluation)
+    mmstar = _check_mmstar_protocol(task, params)
+    if mmstar:
+        context_length, _ = _mmstar_service_capacity(service, "COMPATIBILITY_ERROR")
+        if context_length <= mmstar["max_tokens"]:
+            raise AdapterError(
+                "COMPATIBILITY_ERROR",
+                "MMStar context_length must be known and exceed max_tokens; leave room for the input",
+            )
+    generation = _generation_config(params)
     execution = evaluation.get("execution") or {}
     sample_limit = execution.get("sample_limit", params.get("limit"))
     auth = service.get("auth") or {"mode": "none"}
@@ -151,8 +236,11 @@ def plan_evaluate(i, c):
 
     output = Path(i["output_root"]).resolve()
     executable = str(params.get("executable") or "evalscope")
-    argv = [
-        executable,
+    command = [executable]
+    if mmstar and mmstar["mode"] == "direct":
+        command = ["python", str(Path(__file__).with_name("mmstar_cli.py").resolve())]
+    eval_batch_size = int(params.get("eval_batch_size", 8))
+    argv = command + [
         "eval",
         "--model",
         model_id,
@@ -172,9 +260,9 @@ def plan_evaluate(i, c):
         "--seed",
         str(int(params.get("seed", 42))),
         "--eval-batch-size",
-        str(int(params.get("eval_batch_size", 8))),
+        str(eval_batch_size),
         "--generation-config",
-        json.dumps(_generation_config(params), separators=(",", ":"), sort_keys=True),
+        json.dumps(generation, separators=(",", ":"), sort_keys=True),
     ]
     if sample_limit is not None:
         argv += ["--limit", str(sample_limit)]
@@ -189,7 +277,11 @@ def plan_evaluate(i, c):
         argv += ["--dataset-hub", str(dataset_hub)]
     if bool(params.get("ignore_errors", False)):
         argv.append("--ignore-errors")
-    argv.append("--collect-perf" if bool(params.get("collect_perf", False)) else "--no-collect-perf")
+    argv.append(
+        "--collect-perf"
+        if bool(params.get("collect_perf", False))
+        else "--no-collect-perf"
+    )
 
     process = {
         "schema_version": "1.0",
@@ -200,13 +292,25 @@ def plan_evaluate(i, c):
             i.get("network_policy") == "offline" or bool(c.get("offline", False)),
         ),
         "stdin": {"mode": "null"},
-        "stdout": {"mode": "file", "path": str(Path(i.get("log_path") or output / "evaluation.log"))},
+        "stdout": {
+            "mode": "file",
+            "path": str(Path(i.get("log_path") or output / "evaluation.log")),
+        },
         "stderr": {"mode": "merge_stdout"},
         "timeout_seconds": float(params.get("evaluation_timeout_seconds", 86400.0)),
         "metadata": {
             "framework": "evalscope",
             "eval_type": "openai_api",
             "task_id": task_id,
+            "comparison_evaluator": {
+                "eval_batch_size": eval_batch_size,
+                "dataset_hub": str(dataset_hub) if dataset_hub else None,
+            },
+            "comparison_generation": {
+                key: generation[key]
+                for key in ("temperature", "top_p", "top_k", "max_tokens", "seed")
+                if key in generation
+            },
         },
     }
     return {"process": process, "raw_result_root": str(output)}
@@ -214,7 +318,11 @@ def plan_evaluate(i, c):
 
 def _find_report(root: Path, task_id: str) -> tuple[Path, object]:
     report_root = root / "reports"
-    files = sorted(path for path in report_root.rglob("*.json") if path.is_file() and not path.is_symlink())
+    files = sorted(
+        path
+        for path in report_root.rglob("*.json")
+        if path.is_file() and not path.is_symlink()
+    )
     preferred = [path for path in files if path.stem == task_id]
     candidates = preferred or files
     if len(candidates) != 1:
@@ -226,7 +334,9 @@ def _find_report(root: Path, task_id: str) -> tuple[Path, object]:
     try:
         return path, json_loads(path.read_text(encoding="utf-8"))
     except Exception as exc:
-        raise AdapterError("RESULT_INVALID", f"cannot read EvalScope report {path}: {exc}") from exc
+        raise AdapterError(
+            "RESULT_INVALID", f"cannot read EvalScope report {path}: {exc}"
+        ) from exc
 
 
 def _category_text(value: object) -> str | None:
@@ -241,13 +351,17 @@ def _current_report_rows(value: dict) -> tuple[list[dict], list[dict]]:
     """Flatten EvalScope's current nested Report JSON without losing subset rows."""
     metrics = value.get("metrics")
     if not isinstance(metrics, list) or not metrics:
-        raise AdapterError("RESULT_INVALID", "EvalScope report metrics must be a non-empty list")
+        raise AdapterError(
+            "RESULT_INVALID", "EvalScope report metrics must be a non-empty list"
+        )
     summary_rows: list[dict] = []
     detail_rows: list[dict] = []
     dataset_name = value.get("dataset_name") or value.get("dataset")
     for metric in metrics:
         if not isinstance(metric, dict):
-            raise AdapterError("RESULT_INVALID", "EvalScope report metric must be an object")
+            raise AdapterError(
+                "RESULT_INVALID", "EvalScope report metric must be an object"
+            )
         name = metric.get("name") or metric.get("metric_name") or metric.get("metric")
         row = {
             "dataset_name": dataset_name,
@@ -258,14 +372,20 @@ def _current_report_rows(value: dict) -> tuple[list[dict], list[dict]]:
         summary_rows.append(row)
         categories = metric.get("categories") or []
         if not isinstance(categories, list):
-            raise AdapterError("RESULT_INVALID", "EvalScope metric categories must be a list")
+            raise AdapterError(
+                "RESULT_INVALID", "EvalScope metric categories must be a list"
+            )
         for category in categories:
             if not isinstance(category, dict):
-                raise AdapterError("RESULT_INVALID", "EvalScope metric category must be an object")
+                raise AdapterError(
+                    "RESULT_INVALID", "EvalScope metric category must be an object"
+                )
             category_name = _category_text(category.get("name"))
             subsets = category.get("subsets") or []
             if not isinstance(subsets, list):
-                raise AdapterError("RESULT_INVALID", "EvalScope metric subsets must be a list")
+                raise AdapterError(
+                    "RESULT_INVALID", "EvalScope metric subsets must be a list"
+                )
             if not subsets:
                 detail_rows.append(
                     {
@@ -278,7 +398,9 @@ def _current_report_rows(value: dict) -> tuple[list[dict], list[dict]]:
                 )
             for subset in subsets:
                 if not isinstance(subset, dict):
-                    raise AdapterError("RESULT_INVALID", "EvalScope metric subset must be an object")
+                    raise AdapterError(
+                        "RESULT_INVALID", "EvalScope metric subset must be an object"
+                    )
                 detail_rows.append(
                     {
                         "dataset_name": dataset_name,
@@ -304,9 +426,13 @@ def _report_rows(value: object) -> tuple[list[dict], list[dict]]:
     elif isinstance(value, dict) and "score" in value:
         rows = [value]
     else:
-        raise AdapterError("RESULT_INVALID", "unsupported EvalScope report JSON structure")
+        raise AdapterError(
+            "RESULT_INVALID", "unsupported EvalScope report JSON structure"
+        )
     if not rows or not all(isinstance(row, dict) for row in rows):
-        raise AdapterError("RESULT_INVALID", "EvalScope report must contain metric row objects")
+        raise AdapterError(
+            "RESULT_INVALID", "EvalScope report must contain metric row objects"
+        )
     return rows, rows
 
 
@@ -314,9 +440,13 @@ def _metric_entry(row: dict) -> tuple[str, dict]:
     name = row.get("metric_name") or row.get("metric")
     score = row.get("score")
     if not isinstance(name, str) or not name:
-        raise AdapterError("RESULT_INVALID", "EvalScope report row is missing metric_name")
+        raise AdapterError(
+            "RESULT_INVALID", "EvalScope report row is missing metric_name"
+        )
     if not isinstance(score, (int, float, str, bool)) and score is not None:
-        raise AdapterError("RESULT_INVALID", f"EvalScope metric {name!r} has unsupported score")
+        raise AdapterError(
+            "RESULT_INVALID", f"EvalScope metric {name!r} has unsupported score"
+        )
     return name, {"value": score}
 
 
@@ -345,7 +475,9 @@ def _sample_artifacts(root: Path) -> list[dict]:
             continue
         for path in sorted(directory.rglob("*.jsonl")):
             if path.is_file() and not path.is_symlink():
-                artifacts.append({"path": str(path.resolve()), "media_type": "application/x-ndjson"})
+                artifacts.append(
+                    {"path": str(path.resolve()), "media_type": "application/x-ndjson"}
+                )
     return artifacts
 
 
@@ -357,7 +489,17 @@ def normalize(i, c):
     task_id = str(task["task_id"])
     report_path, report = _find_report(root, task_id)
     rows, detail_rows = _report_rows(report)
-    validate_completeness(root, task, rows, detail_rows)
+    mmstar_task = is_mmstar(task)
+    capacity = (
+        _mmstar_service_capacity(i.get("service") or {}, "RESULT_INVALID")
+        if mmstar_task
+        else None
+    )
+    protocol, project = projection(task, capacity[0]) if mmstar_task else (None, None)
+    records = validate_completeness(root, task, rows, detail_rows, project)
+    mmstar = (
+        reconcile(protocol, records, rows, detail_rows, capacity) if protocol else None
+    )
     native_occurrences: dict[str, list[dict]] = {}
     tasks = {}
     for row in rows:
@@ -372,7 +514,10 @@ def normalize(i, c):
                 "RESULT_INVALID",
                 f"duplicate EvalScope metric {metric_name!r} for report row {row_id!r}",
             )
-        detail["metrics"][metric_name] = entry
+        if mmstar:
+            detail["metrics"]["accuracy"] = {"value": mmstar[1][row["subset_name"]]}
+        else:
+            detail["metrics"][metric_name] = entry
         count = _sample_count(row)
         if count:
             previous = detail.get("sample_count")
@@ -425,13 +570,21 @@ def normalize(i, c):
                 metrics[canonical_name] = entries[0]
         missing = [name for name in required if name not in metrics]
         if missing:
-            raise AdapterError("RESULT_INVALID", f"missing required canonical metrics: {missing}")
+            raise AdapterError(
+                "RESULT_INVALID", f"missing required canonical metrics: {missing}"
+            )
     elif namespace == "framework_native":
         metrics = native_summary
     else:
-        raise AdapterError("RESULT_INVALID", f"unsupported metric namespace: {namespace}")
+        raise AdapterError(
+            "RESULT_INVALID", f"unsupported metric namespace: {namespace}"
+        )
     if not metrics:
-        raise AdapterError("RESULT_INVALID", "EvalScope report contains no usable summary metrics")
+        raise AdapterError(
+            "RESULT_INVALID", "EvalScope report contains no usable summary metrics"
+        )
+    if mmstar:
+        metrics["accuracy"] = {"value": mmstar[0]}
 
     summary = {
         "id": task_id,
@@ -458,6 +611,8 @@ def normalize(i, c):
         },
     }
     artifacts = _sample_artifacts(root)
+    if mmstar:
+        result["metadata"]["mmstar_answer_protocol"] = mmstar[2]
     if artifacts:
         result["sample_artifacts"] = artifacts
     return result
@@ -467,7 +622,9 @@ def snapshot(i, c):
     params = _parameters(i.get("evaluation") or {})
     return {
         "framework": "evalscope",
-        "adapter_version": str(load_manifest(Path(__file__).with_name("manifest.json"))["version"]),
+        "adapter_version": str(
+            load_manifest(Path(__file__).with_name("manifest.json"))["version"]
+        ),
         "configured_executable": str(params.get("executable") or "evalscope"),
         "expected_version": params.get("expected_version"),
         "version_source": "selected_environment_preflight",

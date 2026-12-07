@@ -7,7 +7,7 @@ the temporary choices for one experiment.
 schema_version: "1.3"
 
 models:
-  - id: qwen35-08b-base
+  - id: example-text-model
     resources:
       device_count: 1
 
@@ -58,25 +58,67 @@ hardware profile when the System registers more than one.
 
 ## Device pool and per-model count
 
-`system.profiles.hardware.<name>.devices` is the physical device pool exposed
-to this middleware. Evaluation can request a different count for each model:
+`profiles.hardware.<name>.devices` in System is the physical device pool
+exposed to this middleware. Evaluation can request a different count and
+vLLM parallelism for each model. For example, in System:
 
 ```yaml
+profiles:
+  hardware:
+    nvidia:
+      type: nvidia
+      runtime:
+        type: cuda
+      devices: [0, 1, 2, 3]
+```
+
+And in one Evaluation:
+
+```yaml
+schema_version: "1.3"
+
 models:
   - id: qwen35-08b-base
     resources:
-      device_count: 1
-  - id: qwen36-27b-derived-bf16
-    resources:
       device_count: 2
+    overrides:
+      backend:
+        tensor_parallel_size: 1
+        data_parallel_size: 2
+  - id: example-vision-model
+    resources:
+      device_count: 4
+    overrides:
+      backend:
+        tensor_parallel_size: 2
+        data_parallel_size: 2
+  - id: legacy-model
+    resources:
+      device_count: 1
+
+benchmarks: [bbh]
+backend:
+  profile: vllm
+evaluator:
+  profile: lm_eval
+execution:
+  mode: serial
+  continue_on_error: true
 ```
 
 For a managed Backend, Core assigns the first N devices from the selected pool.
-The vLLM Adapter derives `tensor_parallel_size` from that model's assigned
-count unless an explicit Backend parameter overrides it. A count larger than
-the pool fails during validation; the middleware does not guess capacity or
-spill inference to CPU. If `device_count` is omitted, that model keeps the
-entire selected pool.
+With managed vLLM, each child needs at least `TP × DP` selected devices. Set
+both sizes explicitly when enabling DP: an omitted TP still derives from the
+assigned count when a device list is configured. DP defaults to 1, so the
+legacy model in the example keeps its existing TP behavior. A count larger
+than the pool fails during validation. If `device_count` is omitted, the model
+keeps the entire selected pool.
+
+`eval-manager run --system-config <system> --evaluation-config <evaluation>`
+executes the child runs serially, so they may reuse the same devices. Each child
+has its own result or failure record. `continue_on_error: true` lets later runs
+proceed after a child failure unless cleanup is incomplete or execution is
+interrupted.
 
 For a one-off run, top-level `resources.devices` must contain only devices
 from the selected System pool; it may select a subset and define their order

@@ -19,6 +19,12 @@
       "minLength": 1,
       "type": "string"
     },
+    "data_parallel_size": {
+      "default": 1,
+      "description": "Data parallel replicas inside one managed vLLM endpoint on a single node.",
+      "minimum": 1,
+      "type": "integer"
+    },
     "dependency_probe_timeout_seconds": {
       "exclusiveMinimum": 0,
       "type": "number"

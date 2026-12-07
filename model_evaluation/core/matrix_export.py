@@ -11,7 +11,6 @@ from model_evaluation.core.errors import ConfigError
 from model_evaluation.core.files import atomic_json
 from model_evaluation.core.identifiers import stable_id
 
-
 EXPORT_STRATEGIES = ("round_robin", "resource_balanced")
 
 
@@ -28,13 +27,19 @@ def _logical_requirements(plan: dict) -> dict:
     device = platform.get("device") or {}
     runtime = platform.get("runtime") or {}
     selected_devices = device.get("devices")
-    device_claims = [claim for claim in (plan.get("resources") or []) if claim.get("kind") == "device"]
+    device_claims = [
+        claim
+        for claim in (plan.get("resources") or [])
+        if claim.get("kind") == "device"
+    ]
     if isinstance(selected_devices, list):
         device_count = len(selected_devices)
     else:
         device_count = len(device_claims)
 
-    claim_counts = Counter(str(claim.get("kind")) for claim in (plan.get("resources") or []))
+    claim_counts = Counter(
+        str(claim.get("kind")) for claim in (plan.get("resources") or [])
+    )
     exclusive_counts = Counter(
         str(claim.get("kind"))
         for claim in (plan.get("resources") or [])
@@ -75,8 +80,12 @@ def _logical_requirements(plan: dict) -> dict:
     return {
         "accelerator": accelerator,
         "backend": {
-            "adapter": str(((deployment.get("backend") or {}).get("adapter")) or "unspecified"),
-            "management_mode": str(((deployment.get("management") or {}).get("mode")) or "unspecified"),
+            "adapter": str(
+                ((deployment.get("backend") or {}).get("adapter")) or "unspecified"
+            ),
+            "management_mode": str(
+                ((deployment.get("management") or {}).get("mode")) or "unspecified"
+            ),
         },
         "environments": environments,
         "claims": claim_summary,
@@ -92,8 +101,16 @@ def _intent(plan: dict) -> dict:
     return {
         "model": str(model.get("experiment_id") or run.get("model") or "unspecified"),
         "benchmark": str(benchmark.get("id") or run.get("benchmark") or "unspecified"),
-        "backend": str(((deployment.get("backend") or {}).get("adapter")) or run.get("deployment") or "unspecified"),
-        "evaluator": str(((evaluation.get("framework") or {}).get("adapter")) or run.get("evaluation") or "unspecified"),
+        "backend": str(
+            ((deployment.get("backend") or {}).get("adapter"))
+            or run.get("deployment")
+            or "unspecified"
+        ),
+        "evaluator": str(
+            ((evaluation.get("framework") or {}).get("adapter"))
+            or run.get("evaluation")
+            or "unspecified"
+        ),
     }
 
 
@@ -108,7 +125,8 @@ def build_scheduler_jobs(matrix_plan: dict) -> list[dict]:
         jobs.append(
             {
                 "schema_version": "1.1",
-                "job_id": "job-" + stable_id(
+                "job_id": "job-"
+                + stable_id(
                     {"source_matrix_id": matrix_id, "plan_id": plan_id}, length=24
                 ),
                 "source_matrix_id": matrix_id,
@@ -117,7 +135,9 @@ def build_scheduler_jobs(matrix_plan: dict) -> list[dict]:
                 "intent": _intent(plan),
                 "requirements": requirements,
                 "resource_weight": weight,
-                "compatibility": str((plan.get("compatibility") or {}).get("status") or "unknown"),
+                "compatibility": str(
+                    (plan.get("compatibility") or {}).get("status") or "unknown"
+                ),
             }
         )
     return jobs
@@ -200,7 +220,9 @@ def _assign_compatible_group(
     return assignments
 
 
-def _assign_jobs(jobs: list[dict], shards: int, strategy: str) -> list[list[tuple[int, dict]]]:
+def _assign_jobs(
+    jobs: list[dict], shards: int, strategy: str
+) -> list[list[tuple[int, dict]]]:
     groups: dict[CompatibilityKey, list[tuple[int, dict]]] = defaultdict(list)
     for index, job in enumerate(jobs, 1):
         groups[_compatibility_key(job)].append((index, job))
@@ -208,9 +230,7 @@ def _assign_jobs(jobs: list[dict], shards: int, strategy: str) -> list[list[tupl
     counts = _group_shard_counts(groups, shards)
     assignments: list[list[tuple[int, dict]]] = []
     for key in sorted(groups):
-        assignments.extend(
-            _assign_compatible_group(groups[key], counts[key], strategy)
-        )
+        assignments.extend(_assign_compatible_group(groups[key], counts[key], strategy))
     return assignments
 
 
@@ -219,10 +239,18 @@ def _shard_requirements(rows: list[tuple[int, dict]]) -> dict:
     key = _compatibility_key(rows[0][1])
     return {
         "resource_weight": sum(int(row[1]["resource_weight"]) for row in rows),
-        "max_accelerator_count": max((int(item.get("count", 0)) for item in accelerators), default=0),
-        "accelerator_types": sorted({str(item["type"]) for item in accelerators if item.get("type")}),
+        "max_accelerator_count": max(
+            (int(item.get("count", 0)) for item in accelerators), default=0
+        ),
+        "accelerator_types": sorted(
+            {str(item["type"]) for item in accelerators if item.get("type")}
+        ),
         "runtime_families": sorted(
-            {str(item["runtime_family"]) for item in accelerators if item.get("runtime_family")}
+            {
+                str(item["runtime_family"])
+                for item in accelerators
+                if item.get("runtime_family")
+            }
         ),
         "execution_compatibility": {
             "accelerator_type": key[0],

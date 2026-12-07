@@ -26,17 +26,17 @@ consistent result product.
 
 ## Quickstart: Mock demo
 
-The Mock path exercises the real configuration, planning, process, and result
-pipeline on CPU without model files or an accelerator:
+From the source checkout on Linux with procfs mounted, run the Mock demo.
+It exercises the configuration, planning, process, and result pipeline on CPU
+without model files or an accelerator.
 
 ```bash
-python -m pip install -e .
-eval-manager demo --render-summary
+python -m pip install -r requirements.txt
+./eval-manager demo --render-summary
 ```
 
-It normally completes within 10 seconds and returns a JSON report containing
-`contract_ok=1`. That value confirms middleware execution; it is not a model
-quality score.
+The JSON report gives the actual `report.run_dir` and the `contract_ok=1`
+middleware execution check.
 
 ## Integration snapshot
 
@@ -51,10 +51,10 @@ changing Core.
 | Inference Backend | vLLM · Transformers · model-family native service · OpenAI-compatible service · Ollama · llama.cpp · Reference Backend · … |
 | Evaluator | lm-evaluation-harness · EvalScope · Reference Evaluator · … |
 | Dataset / Binding | BBH local · MMStar (image + text, EvalScope) · local files · virtual dataset · … |
+| Model material | Hugging Face/local Safetensors · BF16/FP16 · quantized checkpoints · text/VL · derived artifacts · … |
 
 For multimodal evaluation, see [Run MMStar](docs/mmstar.md) for the model,
 service, and evaluator settings.
-| Model material | Hugging Face/local Safetensors · BF16/FP16 · quantized checkpoints · text/VL · derived artifacts · … |
 
 Built-in means the Adapter and its contract are present. It does not by itself
 mean that every combination has completed real-machine validation. The
@@ -170,9 +170,10 @@ See [configuration precedence](docs/configuration.md#selection-and-precedence).
 ./eval-manager run --system-config config/system.yaml --evaluation-config config/evaluation.yaml --smoke \
   --render-summary
 
-# Validate and inspect the final result product
-./eval-manager result-check results/<run-id>
-./eval-manager inspect results/<run-id>
+# Set run_dir to the actual directory reported by the run.
+run_dir="results/<platform>/<original-model>/<run-id>"
+./eval-manager result-check "$run_dir"
+./eval-manager inspect "$run_dir"
 ```
 
 `--smoke` temporarily limits the selected Evaluation to one sample per task; it
@@ -186,13 +187,14 @@ Manage a growing configuration catalog without starting a Backend:
 ```bash
 eval-manager config list
 eval-manager config check
-eval-manager config show evaluation teams/bbh
+eval-manager config show evaluation full_bbh
 eval-manager config migrate                    # dry-run
 ```
 
 For large matrices, export child plans for Slurm, Kubernetes, Ray, or an
-internal scheduler. Core intentionally remains a single-host serial executor
-with resource locks. The Matrix export bundle manifest and shards use Schema
+internal scheduler. Matrix execution is serial on a single host. To overlap
+individual plans on that host, see [local parallel runs](docs/cli-reference.md#plan-and-execute).
+The Matrix export bundle manifest and shards use Schema
 1.2; each scheduler job uses Schema 1.1. Jobs contain no physical device IDs,
 incompatible execution stacks stay separate, and `resource_balanced` balances
 each compatibility group only by declared accelerator count:
@@ -211,7 +213,7 @@ Successful runs use the following default name:
 ```
 
 ```text
-results/<run-id>/
+results/<platform>/<original-model>/<run-id>/
 ├── result.json
 ├── metrics.json
 ├── performance.json          # Evaluator time and exact token usage when available
@@ -229,19 +231,17 @@ Schema and is checked together with cross-file consistency rules.
 `performance.json` measures only the Evaluator subprocess. Its
 `tokens_per_second` is total endpoint-reported tokens divided by that duration,
 not raw model decode speed; unavailable exact token counters remain `null`.
-A complete
-synthetic example is available under
-[`examples/result_example/`](examples/result_example/), while the image below
-is a sanitized real MLU full-BBH result.
+The [synthetic result example](examples/result_example/) includes the complete
+result directory and the summary shown below.
 
-![Sanitized real MLU full-BBH result](docs/assets/mlu-full-bbh-result-sanitized.svg)
+![Synthetic CPU result summary](examples/result_example/cpu_example-model_reference_example-benchmark_260101-1200/result-summary.svg)
 
 Python consumers can use the same product boundary:
 
 ```python
 from model_evaluation.results import load_run
 
-run = load_run("results/<run-id>")
+run = load_run("results/<platform>/<original-model>/<run-id>")
 summary = run.metrics.summary()
 tasks = run.metrics.tasks()
 runtime = run.runtime()

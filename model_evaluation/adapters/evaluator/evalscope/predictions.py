@@ -1,4 +1,5 @@
 """Reject recorded generation failures before accepting EvalScope metrics."""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -7,9 +8,8 @@ from model_evaluation.sdk.jsonutil import loads as json_loads
 from model_evaluation.sdk.runtime import AdapterError
 
 
-def prediction_rows(root: Path):
-    """Inspect structured output, not answer text or whether an answer is correct."""
-    for path in sorted((root / "predictions").rglob("*.jsonl")):
+def sample_rows(paths, kind):
+    for path in paths:
         if not path.is_file() or path.is_symlink():
             continue
         with path.open(encoding="utf-8") as stream:
@@ -19,30 +19,48 @@ def prediction_rows(root: Path):
                 try:
                     row = json_loads(line)
                 except (ValueError, TypeError) as exc:
-                    raise AdapterError(
-                        "RESULT_INVALID", f"invalid EvalScope prediction {path}:{number}: {exc}"
-                    ) from exc
-                if not isinstance(row, dict):
-                    raise AdapterError(
-                        "RESULT_INVALID", f"EvalScope prediction must be an object: {path}:{number}"
-                    )
-                output = row.get("model_output")
-                if not isinstance(output, dict):
-                    yield path, number, row
-                    continue  # Legacy prediction layouts do not expose ModelOutput.
-                reason = output.get("error")
-                choices = output.get("choices") or []
-                if any(
-                    isinstance(choice, dict) and choice.get("stop_reason") == "model_length"
-                    for choice in choices
-                ):
-                    reason = "model_length: input exceeds the service context budget"
-                if reason:
+                    if kind == "reviews":
+                        raise AdapterError(
+                            "RESULT_INVALID",
+                            f"EvalScope completeness: invalid reviews JSON at {path}:{number}: {exc}",
+                        ) from exc
                     raise AdapterError(
                         "RESULT_INVALID",
-                        f"EvalScope recorded a generation failure at {path}:{number}: {str(reason)[:300]}",
+                        f"invalid EvalScope {kind} {path}:{number}: {exc}",
+                    ) from exc
+                if not isinstance(row, dict):
+                    if kind == "reviews":
+                        raise AdapterError(
+                            "RESULT_INVALID",
+                            f"EvalScope completeness: non-object reviews row at {path}:{number}",
+                        )
+                    raise AdapterError(
+                        "RESULT_INVALID",
+                        f"EvalScope {kind} must be an object: {path}:{number}",
                     )
                 yield path, number, row
+
+
+def prediction_rows(root: Path, *, paths=None):
+    """Inspect structured output, not answer text or whether an answer is correct."""
+    if paths is None:
+        paths = sorted((root / "predictions").rglob("*.jsonl"))
+    for path, number, row in sample_rows(paths, "prediction"):
+        output = row.get("model_output")
+        if isinstance(output, dict):
+            reason = output.get("error")
+            choices = output.get("choices")
+            if isinstance(choices, list) and any(
+                isinstance(choice, dict) and choice.get("stop_reason") == "model_length"
+                for choice in choices
+            ):
+                reason = "model_length: input exceeds the service context budget"
+            if reason:
+                raise AdapterError(
+                    "RESULT_INVALID",
+                    f"EvalScope recorded a generation failure at {path}:{number}: {str(reason)[:300]}",
+                )
+        yield path, number, row
 
 
 def validate_predictions(root: Path) -> None:

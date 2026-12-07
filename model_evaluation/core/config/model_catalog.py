@@ -22,7 +22,10 @@ def _catalog_root(evaluation_path: Path, configured: object) -> tuple[Path, bool
         return root, True
 
     candidates = [evaluation_path.parent / "models"]
-    if evaluation_path.parent.name == "evaluations" or "evaluations" in evaluation_path.parts:
+    if (
+        evaluation_path.parent.name == "evaluations"
+        or "evaluations" in evaluation_path.parts
+    ):
         config_root = next(
             (parent for parent in evaluation_path.parents if parent.name == "config"),
             evaluation_path.parent,
@@ -35,7 +38,9 @@ def _catalog_root(evaluation_path: Path, configured: object) -> tuple[Path, bool
     return candidates[0].resolve(), False
 
 
-def _load_model_catalog(app, evaluation_path: Path, configured: object) -> tuple[dict[str, dict[str, Any]], Path, bool]:
+def _load_model_catalog(
+    app, evaluation_path: Path, configured: object
+) -> tuple[dict[str, dict[str, Any]], Path, bool]:
     root, enabled = _catalog_root(evaluation_path, configured)
     if not enabled:
         return {}, root, False
@@ -84,12 +89,23 @@ def _select_modality_artifact(app, catalog, row, evaluation, index):
             "metadata.artifacts_by_modality mapping"
         )
     for key, target in mapping.items():
-        if not isinstance(key, str) or not key.strip() or not isinstance(target, str) or not target.strip():
-            raise ConfigError("metadata.artifacts_by_modality must map non-empty modalities to catalog IDs")
+        if (
+            not isinstance(key, str)
+            or not key.strip()
+            or not isinstance(target, str)
+            or not target.strip()
+        ):
+            raise ConfigError(
+                "metadata.artifacts_by_modality must map non-empty modalities to catalog IDs"
+            )
         if target not in catalog:
-            raise ConfigError(f"metadata.artifacts_by_modality[{key!r}] references unknown model {target!r}")
+            raise ConfigError(
+                f"metadata.artifacts_by_modality[{key!r}] references unknown model {target!r}"
+            )
         if target == row.get("id"):
-            raise ConfigError("metadata.artifacts_by_modality cannot reference the source model itself")
+            raise ConfigError(
+                "metadata.artifacts_by_modality cannot reference the source model itself"
+            )
     if modality not in mapping:
         raise ConfigError(
             f"model {row.get('id')!r}: no artifacts_by_modality mapping for {modality!r}; "
@@ -104,7 +120,9 @@ def _select_modality_artifact(app, catalog, row, evaluation, index):
     return target
 
 
-def resolve_model_entries(app, evaluation: dict[str, Any], evaluation_path: Path) -> tuple[list[dict[str, Any]], Path, bool]:
+def resolve_model_entries(
+    app, evaluation: dict[str, Any], evaluation_path: Path
+) -> tuple[list[dict[str, Any]], Path, bool]:
     catalog, root, catalog_enabled = _load_model_catalog(
         app, evaluation_path, evaluation.get("model_catalog")
     )
@@ -133,8 +151,18 @@ def resolve_model_entries(app, evaluation: dict[str, Any], evaluation_path: Path
             if is_catalog_reference:
                 overrides = raw.get("overrides") or {}
                 identity_fields = {
-                    "id", "label", "source", "ref", "name", "source_type", "revision",
-                    "architecture", "quantization", "format", "provenance", "metadata",
+                    "id",
+                    "label",
+                    "source",
+                    "ref",
+                    "name",
+                    "source_type",
+                    "revision",
+                    "architecture",
+                    "quantization",
+                    "format",
+                    "provenance",
+                    "metadata",
                 }
                 changed_identity = sorted(identity_fields.intersection(overrides))
                 if changed_identity:
@@ -144,12 +172,16 @@ def resolve_model_entries(app, evaluation: dict[str, Any], evaluation_path: Path
                     )
                 base = catalog[str(catalog_id)]
                 if select_artifact:
-                    base = _select_modality_artifact(app, catalog, base, evaluation, index)
+                    base = _select_modality_artifact(
+                        app, catalog, base, evaluation, index
+                    )
                 row = deep_merge(base, overrides)
                 row["id"] = str(base["id"])
             else:
                 if select_artifact:
-                    raise ConfigError("select_artifact_by_modality requires an existing model catalog id")
+                    raise ConfigError(
+                        "select_artifact_by_modality requires an existing model catalog id"
+                    )
                 row = raw
             if run_resources is not None:
                 row["_run_resources"] = run_resources

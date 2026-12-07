@@ -62,9 +62,7 @@ def _environment(parameters: dict, context: dict, inputs: dict) -> dict:
                 "HF_HUB_CACHE": str(hf_root / "hub"),
             }
         )
-    offline = bool(
-        context.get("offline") or inputs.get("network_policy") == "offline"
-    )
+    offline = bool(context.get("offline") or inputs.get("network_policy") == "offline")
     if offline:
         patch["set"].update(
             {
@@ -80,12 +78,8 @@ def _payload(inputs: dict, context: dict) -> dict:
     model, _deployment, parameters, model_location = _managed(inputs)
     path = _model_path(model_location)
     tokenizer = model.get("tokenizer") or {}
-    tokenizer_ref = (
-        tokenizer.get("ref") if isinstance(tokenizer, dict) else None
-    )
-    tokenizer_path = (
-        model_location.get("tokenizer_path") or tokenizer_ref or str(path)
-    )
+    tokenizer_ref = tokenizer.get("ref") if isinstance(tokenizer, dict) else None
+    tokenizer_path = model_location.get("tokenizer_path") or tokenizer_ref or str(path)
     max_model_len = int(
         parameters.get(
             "max_model_len",
@@ -124,8 +118,7 @@ def requirements(inputs: dict, context: dict) -> dict:
                 "op": "equals",
                 "value": True,
                 "message": (
-                    "managed Transformers Backend requires an available "
-                    "local runtime"
+                    "managed Transformers Backend requires an available local runtime"
                 ),
             }
         ],
@@ -163,12 +156,8 @@ def plan_preflight(inputs: dict, context: dict) -> dict:
     _model, _deployment, parameters, _location = _managed(inputs)
     payload = _payload(inputs, context)
     env_patch = _environment(parameters, context, inputs)
-    dependency_timeout = float(
-        parameters.get("dependency_probe_timeout_seconds", 45.0)
-    )
-    model_timeout = float(
-        parameters.get("model_probe_timeout_seconds", 120.0)
-    )
+    dependency_timeout = float(parameters.get("dependency_probe_timeout_seconds", 45.0))
+    model_timeout = float(parameters.get("model_probe_timeout_seconds", 120.0))
     return {
         "schema_version": "1.0",
         "probes": [
@@ -248,9 +237,7 @@ def plan_start(inputs: dict, context: dict) -> dict:
         mode="dependency",
         payload=payload,
         env_patch=env_patch,
-        timeout_seconds=float(
-            parameters.get("dependency_probe_timeout_seconds", 45.0)
-        ),
+        timeout_seconds=float(parameters.get("dependency_probe_timeout_seconds", 45.0)),
     )
     return {
         "schema_version": "1.1",
@@ -259,14 +246,10 @@ def plan_start(inputs: dict, context: dict) -> dict:
         "shutdown": {
             "strategy": "signal",
             "signal": "SIGTERM",
-            "timeout_seconds": float(
-                parameters.get("shutdown_timeout_seconds", 15.0)
-            ),
+            "timeout_seconds": float(parameters.get("shutdown_timeout_seconds", 15.0)),
         },
         "readiness": {
-            "timeout_seconds": float(
-                parameters.get("ready_timeout_seconds", 900)
-            )
+            "timeout_seconds": float(parameters.get("ready_timeout_seconds", 900))
         },
         "attach": {
             "base_url": f"http://{host}:{port}/v1",

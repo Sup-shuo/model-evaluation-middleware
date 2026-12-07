@@ -24,16 +24,15 @@
 
 ## 快速开始：Mock 演示
 
-Mock 使用 CPU 和 Reference 组件运行真实配置、规划、进程和结果链路，不需要模型文件或
-GPU/NPU：
+在挂载 procfs 的 Linux 环境中，从源码仓库运行 Mock 演示。它使用 CPU 和 Reference
+组件运行配置、规划、进程和结果链路，无需模型文件或 GPU/NPU。
 
 ```bash
-python -m pip install -e .
-eval-manager demo --render-summary
+python -m pip install -r requirements.txt
+./eval-manager demo --render-summary
 ```
 
-通常 10 秒内完成，并返回包含 `contract_ok=1` 的 JSON。该值表示中间件链路成功，不是
-模型质量分数。
+返回的 JSON 包含实际结果目录 `report.run_dir` 和中间件链路检查项 `contract_ok=1`。
 
 ## 适配能力摘要
 
@@ -47,9 +46,9 @@ eval-manager demo --render-summary
 | 推理 Backend | vLLM · Transformers · 模型家族 Native Service · OpenAI-compatible service · Ollama · llama.cpp · Reference Backend · … |
 | Evaluator | lm-evaluation-harness · EvalScope · Reference Evaluator · … |
 | Dataset / Binding | 本地 BBH · MMStar（图文，EvalScope）· 本地文件 · 虚拟数据集 · … |
+| 模型物料 | Hugging Face/本地 Safetensors · BF16/FP16 · 量化模型 · Text/VL · 派生物料 · … |
 
 图文评测请参阅 [MMStar 配置与运行](mmstar.md#中文速查)。
-| 模型物料 | Hugging Face/本地 Safetensors · BF16/FP16 · 量化模型 · Text/VL · 派生物料 · … |
 
 “内置”只说明 Adapter 与协议已经存在，不代表所有组合都完成了实机验证。
 [兼容性矩阵](compatibility.md)会明确区分完整 E2E、实机 smoke 和 contract-tested。
@@ -149,9 +148,10 @@ Backend 与 Evaluator；System 硬件 profile 提供设备池，Evaluation 可�
 ./eval-manager run --system-config config/system.yaml --evaluation-config config/evaluation.yaml --smoke \
   --render-summary
 
-# 验证并查看最终结果
-./eval-manager result-check results/<run-id>
-./eval-manager inspect results/<run-id>
+# 将 run_dir 替换为运行输出中的实际结果目录。
+run_dir="results/<platform>/<original-model>/<run-id>"
+./eval-manager result-check "$run_dir"
+./eval-manager inspect "$run_dir"
 ```
 
 `--smoke` 会临时把所选 Evaluation 限制为每个任务 1 个样本，不会修改 YAML，
@@ -163,7 +163,7 @@ plan preview 和只读资源检查；也可以分别使用 `validate`、`doctor`
 ```bash
 eval-manager config list
 eval-manager config check
-eval-manager config show evaluation teams/bbh
+eval-manager config show evaluation full_bbh
 eval-manager config migrate                    # 默认仅预览
 ```
 
@@ -186,7 +186,7 @@ eval-manager matrix-export /tmp/matrix-plan.json \
 ```
 
 ```text
-results/<run-id>/
+results/<platform>/<original-model>/<run-id>/
 ├── result.json
 ├── metrics.json
 ├── performance.json          # 评测进程耗时及可用时的精确 token 统计
@@ -202,17 +202,16 @@ results/<run-id>/
 失败运行增加 `failure.json`。每个公共 JSON 都有独立 Schema，并执行跨文件一致性检查。
 `performance.json` 只统计 Evaluator 子进程；`tokens_per_second` 是接口返回的
 总 token 数除以该耗时，不代表模型纯解码速度。无法获得精确计数时字段为 `null`。
-[`examples/result_example/`](../examples/result_example/) 提供完整合成示例；下图来自真实
-MLU 完整 BBH 结果，只替换了用户目录。
+[`examples/result_example/`](../examples/result_example/) 提供完整的合成结果目录及下图所示的摘要。
 
-![脱敏真实 MLU 完整 BBH 结果](assets/mlu-full-bbh-result-sanitized.svg)
+![合成 CPU 结果摘要](../examples/result_example/cpu_example-model_reference_example-benchmark_260101-1200/result-summary.svg)
 
 Python 程序可通过同一产品边界读取：
 
 ```python
 from model_evaluation.results import load_run
 
-run = load_run("results/<run-id>")
+run = load_run("results/<platform>/<original-model>/<run-id>")
 summary = run.metrics.summary()
 tasks = run.metrics.tasks()
 runtime = run.runtime()

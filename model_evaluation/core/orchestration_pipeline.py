@@ -3,7 +3,11 @@ from __future__ import annotations
 import copy
 
 from model_evaluation.core.compatibility import evaluate, facts_from_environment
-from model_evaluation.core.errors import CompatibilityError, ModelEvalError, ProcessError
+from model_evaluation.core.errors import (
+    CompatibilityError,
+    ModelEvalError,
+    ProcessError,
+)
 from model_evaluation.core.evaluation_pipeline import evaluate_and_publish
 from model_evaluation.core.files import atomic_json
 from model_evaluation.core.run_lifecycle import RunContext
@@ -240,6 +244,11 @@ def preflight_evaluator(orchestrator, context: RunContext) -> None:
 def start_service(orchestrator, context: RunContext) -> None:
     deployment = context.deployment
     backend = orchestrator.registry.get("backend", deployment["backend"]["adapter"])
+    adapter_context = {"workspace": str(context.run_dir), "offline": context.offline}
+    if orchestrator.pm.parallel_cache_root is not None:
+        adapter_context["parallel_cache_root"] = str(
+            orchestrator.pm.parallel_cache_root
+        )
     start_plan = orchestrator._invoke(
         backend,
         "plan_start",
@@ -251,7 +260,7 @@ def start_service(orchestrator, context: RunContext) -> None:
             "log_path": str(context.run_dir / "logs" / "backend.log"),
             "network_policy": "offline" if context.offline else "online",
         },
-        context={"workspace": str(context.run_dir), "offline": context.offline},
+        context=adapter_context,
         timeout=5,
     )
     attach = start_plan["attach"]
@@ -285,11 +294,7 @@ def start_service(orchestrator, context: RunContext) -> None:
                     "platform": resolved,
                     "network_policy": "offline" if context.offline else "online",
                 },
-                context={
-                    "workspace": str(context.run_dir),
-                    "offline": context.offline,
-                    "preflight": True,
-                },
+                context={**adapter_context, "preflight": True},
                 timeout=5,
             )
             report = orchestrator.run_backend_preflight(
@@ -330,12 +335,11 @@ def start_service(orchestrator, context: RunContext) -> None:
                 "adapter_version": backend.identity.version,
                 "version": orchestrator._version_text((dependency or {}).get("stdout")),
             }
+        comparison = (process.get("metadata") or {}).get("comparison_backend")
+        if comparison is not None:
+            context.runtime_versions["backend"]["comparison"] = comparison
         orchestrator._save_runtime_versions(context.run_dir, context.runtime_versions)
-        for claim in context.plan["resources"]:
-            if claim["kind"] == "port":
-                orchestrator.resources.check_port(
-                    str(claim.get("host") or "127.0.0.1"), int(claim["id"])
-                )
+        orchestrator.resources.check_claim_ports(context.plan["resources"])
         context.backend_handle = orchestrator.pm.start(process)
 
     auth_ref = (attach.get("auth") or {}).get("secret_ref")
@@ -351,6 +355,11 @@ def start_service(orchestrator, context: RunContext) -> None:
         auth_value,
         ready,
         context.backend_handle,
+        service_requirements=[
+            row
+            for row in context.evaluator_requirements["requirements"]
+            if row["path"].startswith("service.") and not row.get("optional")
+        ],
     )
     orchestrator._status(context.run_dir, "SERVICE_READY")
     if context.mode != "managed":
@@ -360,7 +369,6 @@ def start_service(orchestrator, context: RunContext) -> None:
             "management": context.mode,
         }
     orchestrator._save_runtime_versions(context.run_dir, context.runtime_versions)
-
 
 
 __all__ = [

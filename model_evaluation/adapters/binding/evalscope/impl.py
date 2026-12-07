@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 
+from model_evaluation.sdk.evalscope_mmstar import answer_protocol, is_mmstar
 from model_evaluation.sdk.runtime import AdapterError
 
 
@@ -15,16 +16,19 @@ def _metric_contract(benchmark: dict, evaluation: dict) -> dict:
     params = (evaluation or {}).get("parameters") or {}
     maps = params.get("metric_maps") or {}
     if not isinstance(maps, dict):
-        raise AdapterError("CONFIG_INVALID", "EvalScope parameters.metric_maps must be an object")
+        raise AdapterError(
+            "CONFIG_INVALID", "EvalScope parameters.metric_maps must be an object"
+        )
     mapping = maps.get(benchmark["id"])
     if mapping is None:
         return {"namespace": "framework_native", "required": required}
-    if not isinstance(mapping, dict) or not mapping or not all(
-        isinstance(source, str)
-        and source
-        and isinstance(target, str)
-        and target
-        for source, target in mapping.items()
+    if (
+        not isinstance(mapping, dict)
+        or not mapping
+        or not all(
+            isinstance(source, str) and source and isinstance(target, str) and target
+            for source, target in mapping.items()
+        )
     ):
         raise AdapterError(
             "CONFIG_INVALID",
@@ -49,12 +53,18 @@ def _basis(benchmark: dict, dataset: dict, evaluation: dict) -> dict:
     task_id = str(protocol.get("task") or benchmark["id"])
     dataset_args = protocol.get("evalscope_dataset_args") or {}
     if not isinstance(dataset_args, dict):
-        raise AdapterError("CONFIG_INVALID", "benchmark.protocol.evalscope_dataset_args must be an object")
+        raise AdapterError(
+            "CONFIG_INVALID",
+            "benchmark.protocol.evalscope_dataset_args must be an object",
+        )
     dataset_args = dict(dataset_args)
     fewshot = protocol.get("fewshot")
     if fewshot is not None:
         if isinstance(fewshot, bool) or not isinstance(fewshot, int) or fewshot < 0:
-            raise AdapterError("CONFIG_INVALID", "benchmark.protocol.fewshot must be a non-negative integer")
+            raise AdapterError(
+                "CONFIG_INVALID",
+                "benchmark.protocol.fewshot must be a non-negative integer",
+            )
         configured = dataset_args.get("few_shot_num")
         if configured is not None and configured != fewshot:
             raise AdapterError(
@@ -65,7 +75,9 @@ def _basis(benchmark: dict, dataset: dict, evaluation: dict) -> dict:
     split = protocol.get("split")
     if split is not None:
         if not isinstance(split, str) or not split:
-            raise AdapterError("CONFIG_INVALID", "benchmark.protocol.split must be a non-empty string")
+            raise AdapterError(
+                "CONFIG_INVALID", "benchmark.protocol.split must be a non-empty string"
+            )
         configured = dataset_args.get("eval_split")
         if configured is not None and configured != split:
             raise AdapterError(
@@ -73,7 +85,7 @@ def _basis(benchmark: dict, dataset: dict, evaluation: dict) -> dict:
                 "benchmark.protocol.split conflicts with evalscope_dataset_args.eval_split",
             )
         dataset_args["eval_split"] = split
-    return {
+    basis = {
         "binding": "evalscope/v1-native",
         "benchmark_id": benchmark["id"],
         "task_id": task_id,
@@ -82,6 +94,28 @@ def _basis(benchmark: dict, dataset: dict, evaluation: dict) -> dict:
         "metric_contract": _metric_contract(benchmark, evaluation),
         "dataset_args": dataset_args,
     }
+    if is_mmstar(basis):
+        if task_id != "mm_star" or not isinstance(
+            protocol.get("evalscope_result_validation"), dict
+        ):
+            raise AdapterError(
+                "CONFIG_INVALID",
+                "MMStar requires the mm_star task and completeness policy",
+            )
+        if dataset_args.get("prompt_template") is not None:
+            raise AdapterError(
+                "CONFIG_INVALID",
+                "MMStar uses its bound answer protocol, not prompt_template",
+            )
+        basis["mmstar_answer_protocol"] = answer_protocol(
+            evaluation.get("parameters") or {}
+        )
+        if basis["metric_contract"].get("mapping") != {"mean_acc": "accuracy"}:
+            raise AdapterError(
+                "CONFIG_INVALID",
+                "MMStar requires metric_maps.mmstar: {mean_acc: accuracy}",
+            )
+    return basis
 
 
 def _fingerprint(benchmark: dict, dataset: dict, evaluation: dict) -> str:
@@ -114,13 +148,19 @@ def build_task(i, c):
         "evalscope_dataset_args": basis["dataset_args"],
         "dataset_management": "evalscope-native",
     }
+    if "mmstar_answer_protocol" in basis:
+        metadata["mmstar_answer_protocol"] = basis["mmstar_answer_protocol"]
     policy = protocol.get("evalscope_result_validation")
     if policy is not None:
         if not isinstance(policy, dict):
-            raise AdapterError("CONFIG_INVALID", "evalscope_result_validation must be an object")
+            raise AdapterError(
+                "CONFIG_INVALID", "evalscope_result_validation must be an object"
+            )
         policy = dict(policy)
         params = evaluation.get("parameters") or {}
-        policy["sample_limit"] = (evaluation.get("execution") or {}).get("sample_limit", params.get("limit"))
+        policy["sample_limit"] = (evaluation.get("execution") or {}).get(
+            "sample_limit", params.get("limit")
+        )
         metadata["evalscope_result_validation"] = policy
     if (benchmark.get("metadata") or {}).get("input_modality") == "image_text":
         metadata["input_modality"] = "image_text"

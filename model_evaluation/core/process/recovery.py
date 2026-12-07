@@ -2,17 +2,22 @@ from __future__ import annotations
 
 import os
 import signal
+import string
 import time
 
+from model_evaluation.core.errors import ResourceError
 from model_evaluation.core.process.procfs import (
     linux_boot_id,
     proc_pgid,
     proc_start_ticks,
 )
+from model_evaluation.core.resources import FileLease
 from model_evaluation.core.serialization import json_loads_strict
 
 
-def _invalid(path, *, error: str, pid: int | None = None, pgid: int | None = None) -> dict:
+def _invalid(
+    path, *, error: str, pid: int | None = None, pgid: int | None = None
+) -> dict:
     row = {"path": str(path), "status": "invalid", "error": error}
     if pid is not None:
         row["pid"] = pid
@@ -43,9 +48,33 @@ def recover_stale_managed(
             pid = int(record["pid"])
             pgid = int(record.get("pgid") or pid)
             expected_ticks = record.get("start_ticks")
+        except FileNotFoundError as exc:
+            if manager.controller_id is None:
+                results.append(_invalid(path, error=str(exc)))
+            continue
         except Exception as exc:
             results.append(_invalid(path, error=str(exc)))
             continue
+
+        owner = record.get("controller_id")
+        if manager.controller_id is not None and owner is not None:
+            if (
+                not isinstance(owner, str)
+                or len(owner) != 32
+                or any(char not in string.hexdigits for char in owner)
+            ):
+                results.append(_invalid(path, error="invalid controller ID", pid=pid))
+                continue
+            owner_path = manager.ownership_root / "controllers" / f"{owner}.lock"
+            if owner_path.exists():
+                try:
+                    with FileLease(owner_path):
+                        owner_path.unlink(missing_ok=True)
+                except ResourceError:
+                    continue
+            # The owner may have completed cleanup after the scan read its file.
+            if not path.exists():
+                continue
 
         recorded_boot = record.get("boot_id")
         current_boot = boot_id_fn()

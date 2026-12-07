@@ -20,7 +20,14 @@
     "framework": {"$ref": "common.schema.json#/$defs/id"},
     "metrics": {"$ref": "canonical_result.schema.json#/$defs/metricMap"},
     "raw_result": {"$ref": "#/$defs/rawArtifact"},
-    "metadata": {"type": "object", "additionalProperties": true},
+    "metadata": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "run_mode": {"enum": ["full", "smoke", "limited"]},
+        "sample_limit": {"type": ["number", "null"], "exclusiveMinimum": 0}
+      }
+    },
     "breakdowns": {"$ref": "canonical_result.schema.json#/$defs/breakdowns"},
     "sample_artifacts": {
       "type": "array",

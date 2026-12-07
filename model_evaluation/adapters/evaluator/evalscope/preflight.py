@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """EvalScope dependency probe executed in the selected evaluator environment."""
+
 from __future__ import annotations
 
 import argparse
@@ -9,6 +10,11 @@ import platform
 import shutil
 import sys
 from pathlib import Path
+
+if __package__:
+    from .mmstar_cli import native_runtime
+else:
+    from mmstar_cli import native_runtime
 
 
 def _distribution_version() -> str | None:
@@ -40,6 +46,8 @@ def _run(payload: dict) -> dict:
         raise RuntimeError(
             f"EvalScope version mismatch: expected {expected}, got {version or 'unknown'}"
         )
+    if payload.get("mmstar_answer_protocol"):
+        native_runtime(version)
     return {
         "framework": "evalscope",
         "framework_version": version,

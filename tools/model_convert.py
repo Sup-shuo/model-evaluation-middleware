@@ -16,7 +16,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-
 IMPLEMENTATION_ROOT = Path(__file__).resolve().parent / "model_conversion"
 SAFETENSORS_INDEX = "model.safetensors.index.json"
 TRANSIENT_SUFFIXES = (".part", ".tmp", ".lock", ".incomplete")
@@ -133,7 +132,9 @@ def inspect_checkpoint_files(source: Path) -> dict[str, Any]:
         for path in source.rglob("*")
         if path.is_file() and path.name.endswith(TRANSIENT_SUFFIXES)
     )
-    zero_sized = sorted(name for name, path in shards.items() if path.stat().st_size == 0)
+    zero_sized = sorted(
+        name for name, path in shards.items() if path.stat().st_size == 0
+    )
     referenced: set[str] = set()
     missing: list[str] = []
     index_error: str | None = None
@@ -144,7 +145,9 @@ def inspect_checkpoint_files(source: Path) -> dict[str, Any]:
             weight_map = index.get("weight_map") if isinstance(index, dict) else None
             if not isinstance(weight_map, dict) or not weight_map:
                 raise ValueError("weight_map must be a non-empty object")
-            if any(not isinstance(value, str) or not value for value in weight_map.values()):
+            if any(
+                not isinstance(value, str) or not value for value in weight_map.values()
+            ):
                 raise ValueError("weight_map contains invalid shard names")
             referenced = {str(value) for value in weight_map.values()}
             unsafe = sorted(
@@ -169,7 +172,9 @@ def inspect_checkpoint_files(source: Path) -> dict[str, Any]:
             referenced = set()
             issues.append(f"invalid {SAFETENSORS_INDEX}: {error}")
     elif len(shards) > 1:
-        issues.append("multiple Safetensors shards require model.safetensors.index.json")
+        issues.append(
+            "multiple Safetensors shards require model.safetensors.index.json"
+        )
 
     if not shards:
         issues.append("no Safetensors weight file found")
@@ -186,14 +191,14 @@ def inspect_checkpoint_files(source: Path) -> dict[str, Any]:
 
     counted = referenced if referenced and not missing else set(shards)
     weight_size = sum(
-        (source / name).stat().st_size
-        for name in counted
-        if (source / name).is_file()
+        (source / name).stat().st_size for name in counted if (source / name).is_file()
     )
     loadable = not issues
     clean = loadable and not warnings
     return {
-        "status": "complete" if clean else ("usable-with-warnings" if loadable else "incomplete"),
+        "status": "complete"
+        if clean
+        else ("usable-with-warnings" if loadable else "incomplete"),
         "loadable": loadable,
         "clean": clean,
         "weight_file_count": len(referenced or shards),
@@ -273,7 +278,10 @@ def validate_route(route: Route, inspection: dict[str, Any]) -> None:
             f"route {route.name!r} requires quantization_method="
             f"{route.quantization_method!r}, found {quantization_method!r}"
         )
-    if route.quantization_formats and quantization_format not in route.quantization_formats:
+    if (
+        route.quantization_formats
+        and quantization_format not in route.quantization_formats
+    ):
         raise ValueError(
             f"route {route.name!r} requires quantization format in "
             f"{route.quantization_formats!r}, found {quantization_format!r}"
@@ -418,7 +426,9 @@ def parser() -> argparse.ArgumentParser:
     routes = commands.add_parser("routes", help="list explicit conversion routes")
     routes.add_argument("--format", choices=("text", "json"), default="text")
 
-    inspect = commands.add_parser("inspect", help="read checkpoint metadata without conversion")
+    inspect = commands.add_parser(
+        "inspect", help="read checkpoint metadata without conversion"
+    )
     inspect.add_argument("source", type=Path)
     inspect.add_argument("--format", choices=("text", "json"), default="text")
 
@@ -445,7 +455,9 @@ def parser() -> argparse.ArgumentParser:
         help="print the exact implementation command without starting conversion",
     )
 
-    verify = commands.add_parser("verify", help="independently verify a published derivative")
+    verify = commands.add_parser(
+        "verify", help="independently verify a published derivative"
+    )
     verify.add_argument("--route", choices=tuple(ROUTES), required=True)
     verify.add_argument("--source", type=Path, required=True)
     verify.add_argument("--derived", type=Path, required=True)
@@ -459,7 +471,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     try:
         if args.command == "routes":
-            print_value([route_payload(route) for route in ROUTES.values()], args.format)
+            print_value(
+                [route_payload(route) for route in ROUTES.values()], args.format
+            )
             return 0
         if args.command in {"inspect", "check"}:
             inspection = inspect_checkpoint(args.source)
@@ -467,9 +481,17 @@ def main(argv: list[str] | None = None) -> int:
             if args.command == "check" and not inspection["checkpoint"]["loadable"]:
                 return 1
             return 0
-        command = conversion_command(args) if args.command == "convert" else verify_command(args)
+        command = (
+            conversion_command(args)
+            if args.command == "convert"
+            else verify_command(args)
+        )
         if args.dry_run:
-            print(json.dumps({"command": command, "automatic_conversion": False}, indent=2))
+            print(
+                json.dumps(
+                    {"command": command, "automatic_conversion": False}, indent=2
+                )
+            )
             return 0
         print("manual conversion command:", " ".join(command), flush=True)
         return subprocess.run(command, check=False).returncode

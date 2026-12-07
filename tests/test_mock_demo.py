@@ -8,11 +8,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[1]
 
 
 class MockDemoTests(unittest.TestCase):
+    @unittest.skipUnless(
+        sys.platform.startswith("linux"), "requires Linux procfs process ownership"
+    )
     def test_demo_runs_real_reference_pipeline_without_accelerator(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
@@ -54,10 +56,7 @@ class MockDemoTests(unittest.TestCase):
             run_config = json.loads(
                 (run_dir / "config" / "run_config.json").read_text(encoding="utf-8")
             )
-            adapters = {
-                (row["kind"], row["name"])
-                for row in run_config["adapters"]
-            }
+            adapters = {(row["kind"], row["name"]) for row in run_config["adapters"]}
             self.assertIn(("device", "cpu"), adapters)
             self.assertIn(("runtime", "cpu"), adapters)
             self.assertIn(("backend", "reference"), adapters)

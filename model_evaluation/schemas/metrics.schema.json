@@ -14,6 +14,8 @@
     "tasks"
   ],
   "properties": {
+    "run_mode": {"enum": ["full", "smoke", "limited"]},
+    "sample_limit": {"type": ["number", "null"], "exclusiveMinimum": 0},
     "schema_version": {"const": "1.0"},
     "run_id": {"$ref": "common.schema.json#/$defs/id"},
     "model": {"$ref": "common.schema.json#/$defs/id"},

@@ -35,10 +35,7 @@ def _prepare_batch(executor, matrix_plan: dict, resume_dir) -> Path:
     batch_dir = executor._confined_batch_dir(resume_dir)
     plan_path = batch_dir / "matrix_plan.json"
     if not plan_path.is_file():
-        raise ConfigError(
-            "resume directory is missing matrix_plan.json: "
-            f"{batch_dir}"
-        )
+        raise ConfigError(f"resume directory is missing matrix_plan.json: {batch_dir}")
     saved = load_json_strict(plan_path.read_text(encoding="utf-8"))
     verify_matrix_plan(saved, app=executor.app)
     if stable_id(saved, length=64) != stable_id(matrix_plan, length=64):
@@ -67,9 +64,7 @@ def _history(old: dict | None) -> list[dict]:
         "error",
     )
     previous = {
-        key: copy.deepcopy(old.get(key))
-        for key in keys
-        if old.get(key) is not None
+        key: copy.deepcopy(old.get(key)) for key in keys if old.get(key) is not None
     }
     return [*(old.get("history") or []), previous]
 
@@ -278,8 +273,12 @@ def _execute_children(
         try:
             _run_plan(executor, matrix_plan, plan, record)
         except ArtifactModalityMismatch as exc:
-            record.update(status="not_run", attempts=0, error=dict(exc.details),
-                          finished_at=executor._batch_now(matrix_plan))
+            record.update(
+                status="not_run",
+                attempts=0,
+                error=dict(exc.details),
+                finished_at=executor._batch_now(matrix_plan),
+            )
         except (KeyboardInterrupt, OrchestrationInterruptedError) as exc:
             _mark_interrupted(
                 executor,
@@ -385,9 +384,7 @@ def execute_matrix(
             False,
         )
     )
-    keep_going = (
-        configured if continue_on_error is None else bool(continue_on_error)
-    )
+    keep_going = configured if continue_on_error is None else bool(continue_on_error)
     planned_ids = {plan["plan_id"] for plan in matrix_plan["plans"]}
     claim = {
         "kind": "other",

@@ -7,7 +7,6 @@ from urllib.parse import urlsplit
 from model_evaluation.core.errors import AdapterProtocolError
 from model_evaluation.core.schema.validator import SchemaStore
 
-
 _HEX64 = re.compile(r"^[a-f0-9]{64}$")
 OutputValidator = Callable[[SchemaStore, str, dict, dict, str], None]
 
@@ -64,9 +63,7 @@ def _validate_attach_semantics(attach: dict, input_obj: dict, label: str) -> Non
             f"{label}.attach.base_url must be an absolute http/https URL"
         )
     if parsed.username is not None or parsed.password is not None:
-        raise AdapterProtocolError(
-            f"{label}.attach.base_url may not embed credentials"
-        )
+        raise AdapterProtocolError(f"{label}.attach.base_url may not embed credentials")
     if parsed.query or parsed.fragment:
         raise AdapterProtocolError(
             f"{label}.attach.base_url may not contain query or fragment"
@@ -80,9 +77,7 @@ def _validate_attach_semantics(attach: dict, input_obj: dict, label: str) -> Non
         raise AdapterProtocolError(
             f"{label}.attach.ownership is invalid: {ownership!r}"
         )
-    declared = ((input_obj.get("deployment") or {}).get("management") or {}).get(
-        "mode"
-    )
+    declared = ((input_obj.get("deployment") or {}).get("management") or {}).get("mode")
     if declared and ownership != declared:
         raise AdapterProtocolError(
             f"{label}.attach.ownership {ownership!r} disagrees with "
@@ -143,6 +138,9 @@ def _validate_backend(schemas, operation, output, input_obj, label) -> None:
             allowed_prefixes=("device.", "runtime.", "backend_environment."),
             label=label,
         )
+    elif operation == "check_inputs":
+        if output:
+            raise AdapterProtocolError(f"{label} must be empty on success")
     elif operation == "plan_preflight":
         schemas.validate("backend_preflight_plan", output)
         probes = output.get("probes", [])
@@ -248,8 +246,12 @@ def _validate_binding(schemas, operation, output, input_obj, label) -> None:
         schemas.validate("framework_task_artifact", output)
         benchmark = input_obj.get("benchmark") or {}
         evaluation = input_obj.get("evaluation") or {}
-        requested_metadata = (evaluation.get("parameters") or {}).get("provenance_policy") == "metadata-only"
-        recorded_metadata = (output.get("provenance") or {}).get("policy") == "metadata-only"
+        requested_metadata = (evaluation.get("parameters") or {}).get(
+            "provenance_policy"
+        ) == "metadata-only"
+        recorded_metadata = (output.get("provenance") or {}).get(
+            "policy"
+        ) == "metadata-only"
         if requested_metadata != recorded_metadata:
             raise AdapterProtocolError(
                 f"{label} metadata-only recording mode disagrees with requested policy"
@@ -267,7 +269,9 @@ def _validate_binding(schemas, operation, output, input_obj, label) -> None:
     elif operation == "protocol_fingerprint":
         value = _require(output, "protocol_fingerprint", label)
         evaluation = input_obj.get("evaluation") or {}
-        metadata_only = (evaluation.get("parameters") or {}).get("provenance_policy") == "metadata-only"
+        metadata_only = (evaluation.get("parameters") or {}).get(
+            "provenance_policy"
+        ) == "metadata-only"
         if metadata_only:
             if value is not None or output.get("recording_mode") != "metadata-only":
                 raise AdapterProtocolError(

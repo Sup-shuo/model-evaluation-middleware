@@ -1,14 +1,13 @@
 from __future__ import annotations
 
-from collections import Counter
 import json
+from collections import Counter
 from pathlib import Path
 
 from model_evaluation.core.errors import ResultProductError
 from model_evaluation.core.result_product import inspect_run_product
 from model_evaluation.core.result_relocation import load_result_relocation
 from model_evaluation.core.serialization import json_loads_strict
-
 
 BATCH_PRODUCT_FILES = (
     "summary.json",
@@ -25,7 +24,9 @@ def _load(path: Path):
     try:
         return json_loads_strict(path.read_text(encoding="utf-8"))
     except Exception as exc:
-        raise ResultProductError(f"cannot parse batch product file {path.name}: {exc}") from exc
+        raise ResultProductError(
+            f"cannot parse batch product file {path.name}: {exc}"
+        ) from exc
 
 
 def _tsv(values) -> str:

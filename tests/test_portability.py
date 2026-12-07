@@ -34,7 +34,7 @@ class RuntimePathPortabilityTests(unittest.TestCase):
             self.assertIsNone(cann._root({"parameters": {}}))
 
     def test_runtime_roots_accept_system_parameters(self):
-        configured={"parameters": {"root": "/example/vendor-runtime"}}
+        configured = {"parameters": {"root": "/example/vendor-runtime"}}
         self.assertEqual(str(cuda._root(configured)), "/example/vendor-runtime")
         self.assertEqual(str(maca._root(configured)), "/example/vendor-runtime")
         self.assertEqual(str(rocm._root(configured)), "/example/vendor-runtime")

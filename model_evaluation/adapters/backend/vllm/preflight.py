@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """vLLM preflight helpers executed inside the selected backend environment."""
+
 from __future__ import annotations
 
 import argparse
@@ -9,7 +10,6 @@ import json
 import platform
 import sys
 from pathlib import Path
-
 
 _DTYPES = {
     "bf16": "bfloat16",
@@ -30,7 +30,8 @@ class PreflightFailure(RuntimeError):
 
 
 def _normalized_quantization(value: object) -> str:
-    return str(value or "").strip().lower().replace("_", "-")
+    method = str(value or "").strip().lower().replace("_", "-")
+    return {"auto-awq": "awq"}.get(method, method)
 
 
 _UNRESOLVED = object()
@@ -41,9 +42,7 @@ _METAX_COMPRESSED_TENSORS_RULE = {
     "runtime_version": "3.8.0.23",
     "backend_version": "0.23.0",
     "plugin_distribution": "vllm-metax",
-    "plugin_version": (
-        "0.23.0+ge3d464.d20260730.maca3.8.0.103.torch2.10.0"
-    ),
+    "plugin_version": ("0.23.0+ge3d464.d20260730.maca3.8.0.103.torch2.10.0"),
     "quantization": "compressed-tensors",
     "supported_group_sizes": [64, 128],
     "capability_source": "backend.vllm.preflight.validated-stack",
@@ -128,11 +127,7 @@ def _validate_quantization_methods(
 ) -> str | None:
     declared_method = _catalog_quantization(declared)
     configured_method = _catalog_quantization(configured)
-    if (
-        declared_method
-        and configured_method
-        and declared_method != configured_method
-    ):
+    if declared_method and configured_method and declared_method != configured_method:
         raise PreflightFailure(
             "MODEL_METADATA_INCONSISTENT",
             (
@@ -248,9 +243,15 @@ def _enforce_quantization_rule(
 
 def _engine_config(payload: dict):
     model_path = str(payload["model_path"])
+    explicit_dp = "data_parallel_size" in payload
+    data_parallel_size = payload.get("data_parallel_size", 1)
+    if type(data_parallel_size) is not int or data_parallel_size < 1:
+        raise PreflightFailure(
+            "PREFLIGHT_INPUT_INVALID", "data_parallel_size must be a positive integer"
+        )
     declared_quantization = str(payload.get("quantization") or "").strip().lower()
-    config_quantization, config_group_sizes, config_path = (
-        _local_quantization_metadata(model_path)
+    config_quantization, config_group_sizes, config_path = _local_quantization_metadata(
+        model_path
     )
     expected_quantization = _validate_quantization_methods(
         declared=declared_quantization,
@@ -272,6 +273,7 @@ def _engine_config(payload: dict):
 
     from vllm.engine.arg_utils import EngineArgs
     from vllm.platforms import current_platform
+
     configured_dtype = str(payload.get("dtype") or "auto").strip().lower()
     if configured_dtype == "auto" and declared_quantization in _DTYPES:
         configured_dtype = _DTYPES[declared_quantization]
@@ -298,15 +300,41 @@ def _engine_config(payload: dict):
             )
         candidates["language_model_only"] = True
     required = {"model", "tokenizer", "max_model_len", "tensor_parallel_size", "dtype"}
-    unsupported = sorted(key for key in candidates if key in required and key not in supported)
+    if explicit_dp:
+        candidates["data_parallel_size"] = data_parallel_size
+        required.add("data_parallel_size")
+    unsupported = sorted(
+        key for key in candidates if key in required and key not in supported
+    )
     if unsupported:
+        details = {"unsupported_fields": unsupported}
+        if "data_parallel_size" in unsupported:
+            details.update(
+                declared_data_parallel_size=data_parallel_size,
+                resolved_data_parallel_size=None,
+            )
         raise PreflightFailure(
             "BACKEND_API_INCOMPATIBLE",
             f"installed vLLM EngineArgs lacks required preflight fields: {unsupported}",
-            details={"unsupported_fields": unsupported},
+            details=details,
         )
     kwargs = {key: value for key, value in candidates.items() if key in supported}
     config = EngineArgs(**kwargs).create_engine_config()
+    parallel_config = getattr(config, "parallel_config", None)
+    resolved_dp = getattr(parallel_config, "data_parallel_size", None)
+    if type(resolved_dp) is not int or resolved_dp < 1:
+        resolved_dp = None
+    if resolved_dp != data_parallel_size and (
+        resolved_dp is not None or data_parallel_size > 1
+    ):
+        raise PreflightFailure(
+            "MODEL_CONFIG_INCOMPATIBLE",
+            f"vLLM parallel_config resolved data_parallel_size={resolved_dp!r}, expected {data_parallel_size}",
+            details={
+                "declared_data_parallel_size": data_parallel_size,
+                "resolved_data_parallel_size": resolved_dp,
+            },
+        )
     model = config.model_config
     resolved_quantization = getattr(model, "quantization", None)
     effective_quantization = _validate_quantization_methods(
@@ -333,7 +361,8 @@ def _engine_config(payload: dict):
         "python_implementation": platform.python_implementation(),
         "python_version": platform.python_version(),
         "packages": versions,
-        "platform": getattr(current_platform, "device_name", None) or current_platform.__class__.__name__,
+        "platform": getattr(current_platform, "device_name", None)
+        or current_platform.__class__.__name__,
         "model_path": str(Path(model_path).resolve()),
         "architectures": list(getattr(model, "architectures", None) or []),
         "model_type": getattr(hf_config, "model_type", None),
@@ -343,6 +372,11 @@ def _engine_config(payload: dict):
         "dtype": str(getattr(model, "dtype", None)),
         "max_model_len": int(getattr(model, "max_model_len")),
         "tensor_parallel_size": int(payload.get("tensor_parallel_size", 1)),
+        "data_parallel_size": data_parallel_size,
+        "data_parallel_size_source": "explicit_config"
+        if explicit_dp
+        else "adapter_default",
+        "resolved_data_parallel_size": resolved_dp,
         "language_model_only": language_model_only,
         "weights_loaded": False,
     }
@@ -374,7 +408,11 @@ def main() -> None:
         returncode = 0
     except Exception as exc:
         message = str(exc) or type(exc).__name__
-        code = exc.code if isinstance(exc, PreflightFailure) else "MODEL_CONFIG_INCOMPATIBLE"
+        code = (
+            exc.code
+            if isinstance(exc, PreflightFailure)
+            else "MODEL_CONFIG_INCOMPATIBLE"
+        )
         error = {"code": code, "message": message}
         if isinstance(exc, PreflightFailure) and exc.details:
             error["details"] = exc.details

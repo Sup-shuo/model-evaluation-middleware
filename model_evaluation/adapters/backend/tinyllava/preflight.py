@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """TinyLLaVA Factory checks run inside the selected Backend Environment."""
+
 from __future__ import annotations
 
 import argparse
@@ -84,9 +85,7 @@ def _model(payload: dict) -> dict:
             "TinyLLaVA Backend requires model_type='tinyllava'",
         )
     auto_map = raw.get("auto_map")
-    if not isinstance(auto_map, dict) or not auto_map.get(
-        "AutoModelForCausalLM"
-    ):
+    if not isinstance(auto_map, dict) or not auto_map.get("AutoModelForCausalLM"):
         raise FamilyPreflightError(
             "MODEL_FAMILY_RUNTIME_UNAVAILABLE",
             "checkpoint does not embed the TinyLLaVA Factory "
