@@ -1,0 +1,29 @@
+"""The bound MMStar answer protocol shared by the EvalScope adapters."""
+
+from model_evaluation.sdk.runtime import AdapterError
+
+
+def max_tokens(parameters):
+    if "max_tokens" not in parameters:
+        return None
+    value = parameters["max_tokens"]
+    if type(value) is not int or value <= 0:
+        raise AdapterError(
+            "CONFIG_INVALID", "EvalScope max_tokens must be a positive integer"
+        )
+    return value
+
+
+def answer_protocol(parameters):
+    mode = parameters.get("mmstar_answer_protocol")
+    budget = max_tokens(parameters)
+    if mode not in ("thinking", "direct") or budget is None:
+        raise AdapterError(
+            "CONFIG_INVALID",
+            "MMStar requires explicit mmstar_answer_protocol (thinking or direct) and max_tokens",
+        )
+    return {"mode": mode, "max_tokens": budget, "version": 1}
+
+
+def is_mmstar(task):
+    return task.get("task_id") == "mm_star" or task.get("benchmark_id") == "mmstar"

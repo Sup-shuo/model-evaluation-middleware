@@ -15,7 +15,9 @@ from model_evaluation.core.schema.validator import SchemaStore
 class EvalScopeAdapterTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.schemas = SchemaStore(Path(__file__).resolve().parents[1] / "model_evaluation" / "schemas")
+        cls.schemas = SchemaStore(
+            Path(__file__).resolve().parents[1] / "model_evaluation" / "schemas"
+        )
 
     def _task(self) -> dict:
         benchmark = {
@@ -40,14 +42,24 @@ class EvalScopeAdapterTests(unittest.TestCase):
             }
         }
         task = binding.build_task(
-            {"benchmark": benchmark, "dataset_artifact": dataset, "evaluation": evaluation},
+            {
+                "benchmark": benchmark,
+                "dataset_artifact": dataset,
+                "evaluation": evaluation,
+            },
             {},
         )
         fingerprint = binding.protocol_fingerprint(
-            {"benchmark": benchmark, "dataset_artifact": dataset, "evaluation": evaluation},
+            {
+                "benchmark": benchmark,
+                "dataset_artifact": dataset,
+                "evaluation": evaluation,
+            },
             {},
         )
-        self.assertEqual(task["protocol_fingerprint"], fingerprint["protocol_fingerprint"])
+        self.assertEqual(
+            task["protocol_fingerprint"], fingerprint["protocol_fingerprint"]
+        )
         self.schemas.validate("framework_task_artifact", task)
         return task
 
@@ -129,7 +141,9 @@ class EvalScopeAdapterTests(unittest.TestCase):
             )
             argv = plan["process"]["argv"]
             self.assertEqual(argv[:2], ["evalscope", "eval"])
-            self.assertEqual(argv[argv.index("--api-url") + 1], "http://127.0.0.1:8091/v1")
+            self.assertEqual(
+                argv[argv.index("--api-url") + 1], "http://127.0.0.1:8091/v1"
+            )
             self.assertEqual(argv[argv.index("--datasets") + 1], "fixture_eval")
             self.assertEqual(argv[argv.index("--limit") + 1], "1")
             dataset_args = json.loads(argv[argv.index("--dataset-args") + 1])
@@ -175,21 +189,21 @@ class EvalScopeAdapterTests(unittest.TestCase):
                         "dataset_name": "fixture_eval",
                         "score": 0.6,
                         "metrics": [
-                        {
-                            "name": "AverageAccuracy",
-                            "num": 5,
-                            "score": 0.6,
-                            "categories": [
-                                {
-                                    "name": ["default"],
-                                    "num": 5,
-                                    "score": 0.6,
-                                    "subsets": [
-                                        {"name": "main", "num": 5, "score": 0.6}
-                                    ],
-                                }
-                            ],
-                        }
+                            {
+                                "name": "AverageAccuracy",
+                                "num": 5,
+                                "score": 0.6,
+                                "categories": [
+                                    {
+                                        "name": ["default"],
+                                        "num": 5,
+                                        "score": 0.6,
+                                        "subsets": [
+                                            {"name": "main", "num": 5, "score": 0.6}
+                                        ],
+                                    }
+                                ],
+                            }
                         ],
                         "analysis": "N/A",
                     }
@@ -247,10 +261,14 @@ class EvalScopeAdapterTests(unittest.TestCase):
     def test_checked_in_evalscope_presets_are_schema_valid(self) -> None:
         package_root = Path(__file__).resolve().parents[1] / "model_evaluation"
         benchmark = yaml.safe_load(
-            (package_root / "presets" / "benchmarks" / "evalscope_gsm8k_smoke.yaml").read_text()
+            (
+                package_root / "presets" / "benchmarks" / "evalscope_gsm8k_smoke.yaml"
+            ).read_text()
         )
         evaluation = yaml.safe_load(
-            (package_root / "presets" / "evaluations" / "evalscope_current.yaml").read_text()
+            (
+                package_root / "presets" / "evaluations" / "evalscope_current.yaml"
+            ).read_text()
         )
         self.schemas.validate("benchmark_spec", benchmark)
         self.schemas.validate("evaluation_profile", evaluation)

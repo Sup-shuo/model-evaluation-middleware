@@ -1,4 +1,5 @@
 """Pre-start check for explicitly declared language-only model artifacts."""
+
 from __future__ import annotations
 
 import json
@@ -58,6 +59,9 @@ def modality_skip(plan: dict) -> dict | None:
     marker = _language_marker(specs)
     if not marker:
         return None
-    return {"code": ArtifactModalityMismatch.code, "marker": marker,
-            "message": f"{benchmark['id']} requires image input; the selected model "
-                       f"artifact declares no vision support ({marker})."}
+    return {
+        "code": ArtifactModalityMismatch.code,
+        "marker": marker,
+        "message": f"{benchmark['id']} requires image input; the selected model "
+        f"artifact declares no vision support ({marker}).",
+    }

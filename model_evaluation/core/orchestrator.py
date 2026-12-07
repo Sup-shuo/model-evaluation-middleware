@@ -4,23 +4,25 @@ import copy
 import time
 from pathlib import Path
 
-from model_evaluation.core.files import atomic_json
+from model_evaluation.core.backend_preflight import (
+    preflight_error,
+)
+from model_evaluation.core.backend_preflight import (
+    run_backend_preflight as execute_backend_preflight,
+)
 from model_evaluation.core.config.platform import adapter_parameters
 from model_evaluation.core.errors import (
     AdapterExecutionError,
     CompatibilityError,
     ProcessError,
 )
+from model_evaluation.core.execution_revalidation import revalidate_platform
+from model_evaluation.core.files import atomic_json
+from model_evaluation.core.orchestrator_execution import execute_plan
 from model_evaluation.core.process.env import prepare_process_for_environment
 from model_evaluation.core.process.manager import ProcessManager
 from model_evaluation.core.resources import ResourceManager
 from model_evaluation.core.results import build_run_config, iso_now
-from model_evaluation.core.runtime_record import (
-    refresh_environment_versions,
-    runtime_versions_base,
-    save_runtime_versions,
-    version_text,
-)
 from model_evaluation.core.run_diagnostics import (
     append_core_error,
     current_state,
@@ -28,16 +30,17 @@ from model_evaluation.core.run_diagnostics import (
     failure_record,
     log_tail,
 )
-from model_evaluation.core.backend_preflight import (
-    preflight_error,
-    run_backend_preflight as execute_backend_preflight,
+from model_evaluation.core.run_lifecycle import validate_state_transition
+from model_evaluation.core.runtime_record import (
+    refresh_environment_versions,
+    runtime_versions_base,
+    save_runtime_versions,
+    version_text,
 )
-from model_evaluation.core.serialization import json_loads_strict
 from model_evaluation.core.schema.validator import SchemaStore
 from model_evaluation.core.security import redact_diagnostic
-from model_evaluation.core.run_lifecycle import validate_state_transition
-from model_evaluation.core.execution_revalidation import revalidate_platform
-from model_evaluation.core.orchestrator_execution import execute_plan
+from model_evaluation.core.serialization import json_loads_strict
+
 
 class Orchestrator:
     def __init__(
@@ -50,8 +53,10 @@ class Orchestrator:
         resource_manager: ResourceManager,
         results_root: str | Path,
         cache_root: str | Path,
+        layout_project_root: str | Path | None = None,
     ):
         self.project_root = Path(project_root).resolve()
+        self.layout_project_root = Path(layout_project_root or project_root).resolve()
         self.schemas = schemas
         self.registry = registry
         self.pm = process_manager
@@ -97,12 +102,13 @@ class Orchestrator:
         two runs start in the same Beijing-time second.
         """
         from model_evaluation.core.results import run_id_base
+
         return run_id_base(plan)
 
     def _status(self, run_dir: Path, state: str, **extra) -> None:
         validate_state_transition(current_state(run_dir), state)
-        record={'state':state,'time':iso_now(self._active_plan),**extra}
-        atomic_json(run_dir/'.run'/'status.json',record)
+        record = {"state": state, "time": iso_now(self._active_plan), **extra}
+        atomic_json(run_dir / ".run" / "status.json", record)
 
     def _status_best_effort(self, run_dir: Path, state: str, **extra) -> None:
         try:
@@ -127,43 +133,61 @@ class Orchestrator:
         self.schemas.validate("run_config", run_config)
         atomic_json(run_dir / "config" / "run_config.json", run_config)
 
-    def _probe_service_until_ready(self, client, attach: dict, auth_value: str | None, timeout_seconds: float, process_handle=None) -> dict:
+    def _probe_service_until_ready(
+        self,
+        client,
+        attach: dict,
+        auth_value: str | None,
+        timeout_seconds: float,
+        process_handle=None,
+        *,
+        service_requirements: list[dict] | None = None,
+    ) -> dict:
         deadline = time.monotonic() + timeout_seconds
         last = None
-        while time.monotonic() < deadline:
+        while (remaining := deadline - time.monotonic()) > 0:
             if process_handle is not None and process_handle.poll() is not None:
-                raise ProcessError(f"backend process exited before readiness: rc={process_handle.poll()}")
+                raise ProcessError(
+                    f"backend process exited before readiness: rc={process_handle.poll()}"
+                )
             try:
                 input_obj = {"attach": attach}
                 if auth_value is not None:
                     input_obj["auth_value"] = auth_value
-                remaining = max(0.5, deadline - time.monotonic())
-                attempt_budget = min(20.0, remaining)
-                out = self._invoke(
+                call_budget = min(22.0, remaining)
+                # Leave the adapter time to start and return its error before the hard timeout.
+                probe_budget = call_budget - min(2.0, call_budget / 4.0)
+                return self._invoke(
                     client,
                     "probe_service",
                     input_obj,
                     context={
-                        "timeout_seconds": attempt_budget,
+                        "timeout_seconds": probe_budget,
                         "secure_execution": auth_value is not None,
+                        "service_requirements": service_requirements or [],
                     },
-                    timeout=attempt_budget + 2.0,
+                    timeout=call_budget,
                 )
-                return out
             except AdapterExecutionError as exc:
                 last = exc
                 if not exc.retryable:
                     raise
-                time.sleep(0.5)
-        raise ProcessError(f"service readiness timeout after {timeout_seconds}s: {last}")
+                time.sleep(min(0.5, max(0.0, deadline - time.monotonic())))
+        raise ProcessError(
+            f"service readiness timeout after {timeout_seconds}s: {last}"
+        ) from last
 
-    def _runtime_versions_base(self, plan: dict, platform: dict, resolved_platform: dict) -> dict:
+    def _runtime_versions_base(
+        self, plan: dict, platform: dict, resolved_platform: dict
+    ) -> dict:
         # ``platform`` remains in this compatibility method's signature for
         # callers/tests from earlier releases; the record uses resolved facts.
         del platform
         return runtime_versions_base(plan, resolved_platform)
 
-    def _refresh_environment_versions(self, platform: dict, resolved_platform: dict, value: dict) -> None:
+    def _refresh_environment_versions(
+        self, platform: dict, resolved_platform: dict, value: dict
+    ) -> None:
         refresh_environment_versions(
             active_plan=self._active_plan,
             platform=platform,
@@ -256,7 +280,11 @@ class Orchestrator:
         def dec(value):
             if value is None:
                 return ""
-            return value.decode("utf-8", "replace") if isinstance(value, (bytes, bytearray)) else str(value)
+            return (
+                value.decode("utf-8", "replace")
+                if isinstance(value, (bytes, bytearray))
+                else str(value)
+            )
 
         record = {
             "argv": probe.get("argv"),
@@ -264,10 +292,17 @@ class Orchestrator:
             "returncode": cp.returncode,
             "stdout": dec(cp.stdout)[:4000],
             "stderr": dec(cp.stderr)[:4000],
-            "environment": (resolved_platform.get("backend_environment") or {}).get("identity"),
-            "executable_root": (resolved_platform.get("backend_environment") or {}).get("executable_root"),
+            "environment": (resolved_platform.get("backend_environment") or {}).get(
+                "identity"
+            ),
+            "executable_root": (resolved_platform.get("backend_environment") or {}).get(
+                "executable_root"
+            ),
         }
-        atomic_json(run_dir / ".run" / "diagnostics" / "backend_dependency_probe.json", self._redact_diagnostic(record))
+        atomic_json(
+            run_dir / ".run" / "diagnostics" / "backend_dependency_probe.json",
+            self._redact_diagnostic(record),
+        )
         if cp.returncode != 0:
             raise ProcessError(
                 "backend dependency probe failed inside selected environment "
@@ -287,7 +322,9 @@ class Orchestrator:
                 continue
             if isinstance(value, dict):
                 return value
-        raise ProcessError("preflight probe did not emit a JSON object on its last JSON line")
+        raise ProcessError(
+            "preflight probe did not emit a JSON object on its last JSON line"
+        )
 
     def run_backend_preflight(
         self,
@@ -311,70 +348,106 @@ class Orchestrator:
     def _backend_preflight_error(report: dict) -> ProcessError:
         return preflight_error(report)
 
-
     @staticmethod
-    def _confined_path(value: str | Path, root: str | Path, *, label: str, reject_symlink: bool=False) -> Path:
+    def _confined_path(
+        value: str | Path, root: str | Path, *, label: str, reject_symlink: bool = False
+    ) -> Path:
         base = Path(root).resolve()
         raw = Path(value)
         if reject_symlink:
-            lexical=raw.absolute()
-            for candidate in (lexical,*lexical.parents):
+            lexical = raw.absolute()
+            for candidate in (lexical, *lexical.parents):
                 if candidate.is_symlink():
-                    raise CompatibilityError(f"{label} may not traverse a symlink: {candidate}")
+                    raise CompatibilityError(
+                        f"{label} may not traverse a symlink: {candidate}"
+                    )
                 if candidate == base:
                     break
-        path=raw.resolve()
+        path = raw.resolve()
         if path != base and base not in path.parents:
-            raise CompatibilityError(f"{label} escapes its Core-owned root: root={base} path={path}")
+            raise CompatibilityError(
+                f"{label} escapes its Core-owned root: root={base} path={path}"
+            )
         return path
 
     @staticmethod
     def _verify_canonical_raw_result(result: dict, raw_root: Path) -> None:
-        ref = result.get('raw_result') or {}
-        path_value = ref.get('path')
+        ref = result.get("raw_result") or {}
+        path_value = ref.get("path")
         if not path_value:
-            raise CompatibilityError('CanonicalResult.raw_result.path is missing')
+            raise CompatibilityError("CanonicalResult.raw_result.path is missing")
         path = Orchestrator._confined_path(
             path_value,
             raw_root,
-            label='CanonicalResult.raw_result',
+            label="CanonicalResult.raw_result",
             reject_symlink=True,
         )
         if not path.is_file():
-            raise CompatibilityError(f'CanonicalResult raw result is missing/unsafe: {path}')
+            raise CompatibilityError(
+                f"CanonicalResult raw result is missing/unsafe: {path}"
+            )
 
     @staticmethod
     def _verify_task_artifacts(task: dict, staging_root: Path) -> None:
-        staging=Path(staging_root).resolve()
-        strict=bool((task.get('provenance') or {}).get('strict'))
-        task_root_value=task.get('task_root')
-        task_root=None
+        staging = Path(staging_root).resolve()
+        strict = bool((task.get("provenance") or {}).get("strict"))
+        task_root_value = task.get("task_root")
+        task_root = None
         if task_root_value:
-            task_root=Orchestrator._confined_path(task_root_value,staging,label='FrameworkTaskArtifact.task_root',reject_symlink=True)
+            task_root = Orchestrator._confined_path(
+                task_root_value,
+                staging,
+                label="FrameworkTaskArtifact.task_root",
+                reject_symlink=True,
+            )
             if not task_root.is_dir():
-                raise CompatibilityError(f'FrameworkTaskArtifact.task_root is missing/unsafe: {task_root}')
+                raise CompatibilityError(
+                    f"FrameworkTaskArtifact.task_root is missing/unsafe: {task_root}"
+                )
         elif strict:
-            raise CompatibilityError('strict FrameworkTaskArtifact requires a Core-confined task_root')
-        for artifact in task.get('artifacts') or []:
-            raw_path=Path(artifact['path'])
+            raise CompatibilityError(
+                "strict FrameworkTaskArtifact requires a Core-confined task_root"
+            )
+        for artifact in task.get("artifacts") or []:
+            raw_path = Path(artifact["path"])
             if raw_path.is_symlink():
-                raise CompatibilityError(f'framework task protocol artifact is a symlink: {raw_path}')
-            path=raw_path.resolve()
+                raise CompatibilityError(
+                    f"framework task protocol artifact is a symlink: {raw_path}"
+                )
+            path = raw_path.resolve()
             if task_root is not None:
-                path=Orchestrator._confined_path(raw_path,task_root,label='FrameworkTaskArtifact.artifact',reject_symlink=True)
+                path = Orchestrator._confined_path(
+                    raw_path,
+                    task_root,
+                    label="FrameworkTaskArtifact.artifact",
+                    reject_symlink=True,
+                )
             elif strict:
-                raise CompatibilityError('strict FrameworkTaskArtifact artifact is not confined to task_root')
+                raise CompatibilityError(
+                    "strict FrameworkTaskArtifact artifact is not confined to task_root"
+                )
             if not path.is_file():
-                raise CompatibilityError(f'framework task protocol artifact disappeared/unsafe: {path}')
+                raise CompatibilityError(
+                    f"framework task protocol artifact disappeared/unsafe: {path}"
+                )
 
     @staticmethod
-    def _verify_dataset_identity(dataset_resolution: dict, benchmark: dict, artifact: dict) -> None:
-        expected_id=(dataset_resolution or {}).get('dataset_id')
-        if expected_id is not None and artifact.get('dataset_id') != expected_id:
-            raise CompatibilityError(f'dataset artifact id changed after planning: expected {expected_id!r}, got {artifact.get("dataset_id")!r}')
-        declared_revision=((benchmark.get('dataset') or {}).get('revision'))
-        if declared_revision is not None and artifact.get('revision') != declared_revision:
-            raise CompatibilityError(f'dataset artifact revision disagrees with BenchmarkSpec: expected {declared_revision!r}, got {artifact.get("revision")!r}')
+    def _verify_dataset_identity(
+        dataset_resolution: dict, benchmark: dict, artifact: dict
+    ) -> None:
+        expected_id = (dataset_resolution or {}).get("dataset_id")
+        if expected_id is not None and artifact.get("dataset_id") != expected_id:
+            raise CompatibilityError(
+                f"dataset artifact id changed after planning: expected {expected_id!r}, got {artifact.get('dataset_id')!r}"
+            )
+        declared_revision = (benchmark.get("dataset") or {}).get("revision")
+        if (
+            declared_revision is not None
+            and artifact.get("revision") != declared_revision
+        ):
+            raise CompatibilityError(
+                f"dataset artifact revision disagrees with BenchmarkSpec: expected {declared_revision!r}, got {artifact.get('revision')!r}"
+            )
 
     def _revalidate_platform(self, plan: dict, run_dir: Path) -> dict:
         return revalidate_platform(self, plan, run_dir)
@@ -398,7 +471,14 @@ class Orchestrator:
             redaction_values=self.pm.secrets.redaction_values(),
         )
 
-    def _log_tail(self, path: Path, *, max_lines: int = 40, max_chars: int = 8000, max_bytes: int = 65536) -> list[str]:
+    def _log_tail(
+        self,
+        path: Path,
+        *,
+        max_lines: int = 40,
+        max_chars: int = 8000,
+        max_bytes: int = 65536,
+    ) -> list[str]:
         return log_tail(
             path,
             max_lines=max_lines,
@@ -407,7 +487,16 @@ class Orchestrator:
             redaction_values=self.pm.secrets.redaction_values(),
         )
 
-    def _failure_record(self, run_dir: Path, *, stage: str, failure: BaseException, cleanup: dict, backend_handle=None, evaluator_returncode=None) -> dict:
+    def _failure_record(
+        self,
+        run_dir: Path,
+        *,
+        stage: str,
+        failure: BaseException,
+        cleanup: dict,
+        backend_handle=None,
+        evaluator_returncode=None,
+    ) -> dict:
         return failure_record(
             run_dir,
             stage=stage,
@@ -421,5 +510,5 @@ class Orchestrator:
             evaluator_returncode=evaluator_returncode,
         )
 
-    def execute(self, plan: dict) -> Path:
-        return execute_plan(self, plan)
+    def execute(self, plan: dict, *, parallel: bool = False) -> Path:
+        return execute_plan(self, plan, parallel=parallel)

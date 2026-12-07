@@ -57,7 +57,9 @@ def _runtime_version(root: Path) -> str:
         if not candidate.is_file():
             continue
         text = candidate.read_text(encoding="utf-8", errors="ignore")[:65536]
-        match = re.search(r"(?:^|\n)(?:Version|MACA)\s*:\s*([0-9]+(?:\.[0-9]+){1,3})", text)
+        match = re.search(
+            r"(?:^|\n)(?:Version|MACA)\s*:\s*([0-9]+(?:\.[0-9]+){1,3})", text
+        )
         if match:
             return match.group(1)
     return "unknown"
@@ -96,7 +98,9 @@ def _driver_versions(executable: str, timeout: float) -> tuple[str, str]:
 
 def _validate_root(path: Path | None, label: str) -> None:
     if path is None or not path.is_dir():
-        raise AdapterError("DEPENDENCY_MISSING", f"configured {label} root does not exist: {path}")
+        raise AdapterError(
+            "DEPENDENCY_MISSING", f"configured {label} root does not exist: {path}"
+        )
 
 
 def probe(inputs: dict, context: dict) -> dict:

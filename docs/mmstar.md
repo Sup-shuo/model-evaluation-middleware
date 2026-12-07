@@ -14,9 +14,20 @@ MMStar evaluates image-and-text inputs. vLLM serves the checkpoint through the O
 
 For a native multimodal checkpoint, specify its catalog ID directly. To reuse an original ID while selecting a separate visual checkpoint, opt in with `select_artifact_by_modality: true` and map `image_text` to that checkpoint's catalog ID. This selects an existing artifact; it never converts or downloads weights. Set `language_model_only: false` in the evaluation when a backend profile or model default was intended for text-only tasks.
 
-For a full result, the MMStar preset checks the validation split (six categories of 250), image-bearing predictions and matching reviews. A request error or context overflow invalidates the result; a smoke run is for integration, not a benchmark score. Older archived results are not retroactively validated.
+Use EvalScope 1.10.0 in the selected evaluator environment. Declare `evaluator.parameters.mmstar_answer_protocol` and a positive integer `max_tokens` for every MMStar run. They are part of the bound task identity. The serving context length must exceed the budget; for attached and external services, an endpoint profile alone does not prove capacity. Size the context to also fit the largest image plus prompt. No budget is silently supplied or increased.
+
+The image probe checks that the service accepts an image, not that the largest evaluation input fits. For a new checkpoint or processor configuration, check the input token usage of a representative large MMStar image-and-text request on the actual service. Leave room for the chat template and visual tokens as well as the configured output budget; an HTTP success on a short smoke case alone does not establish this.
+
+Before publishing a new score, every prediction must report input tokens, and `input_tokens + max_tokens` must fit the serving context even when that prediction stopped early. A validly recorded stop without an answer still counts in the denominator. The result records the effective serving context, its source, and the largest measured input token count.
+
+- [Thinking](../examples/mmstar/evaluation.yaml) uses the native EvalScope step-by-step prompt and a 32768-token budget. The final visible line must be `ANSWER: A` (or B, C, D; brackets around the letter are accepted).
+- [Direct](../examples/mmstar/evaluation-direct.yaml) uses EvalScope 1.10.0 with the stock `evalscope` CLI in the selected Python environment. Only that invocation's MMStar prompt changes: it asks for exactly one line, `ANSWER: A` (or B, C, D). A bare option letter is also accepted. This changes the prompt, not model-side thinking, and still counts all generated tokens toward the declared budget.
+
+For a full result, the MMStar preset checks the validation split (six categories of 250), image-bearing predictions and matching reviews. Canonical accuracy keeps every validly recorded sample in its denominator. A budget stop without a legitimate final answer scores zero, even if EvalScope's native fallback found the correct letter. Invalid answers on ordinary stops also score zero. Canonical metadata reports normal and budget stops, no-answer counts, and answer coverage; native reports and sample files remain intact. A request error, context overflow, unknown finish, or missing/inconsistent evidence invalidates the result. A smoke run is for integration, not a benchmark score. Older archived results are not retroactively validated.
 
 Manual Qwen conversions store vision and MTP (multi-token prediction) retention separately in `DERIVATION.json`. A missing field in a legacy artifact is unknown. A preserved vision parameter set still requires a working image processor and service.
+
+If the controller reports `system timezone is unavailable`, check that the Python running `eval-manager` can load the configured IANA timezone. In a container that ships a separate zoneinfo directory, set `PYTHONTZPATH` to that directory's absolute path for the job (`PYTHONTZPATH="$zoneinfo_dir" ./eval-manager ...`). Keep the timezone in `system.yaml` unchanged so run timestamps remain comparable.
 
 ## 中文速查
 

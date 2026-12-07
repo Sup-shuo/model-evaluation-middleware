@@ -8,7 +8,6 @@ from pathlib import Path
 
 from model_evaluation.core.errors import AdapterProtocolError, ConfigError
 
-
 ENTRY_POINT_GROUP = "model_evaluation.adapters"
 _MODULE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*\Z")
 
@@ -46,7 +45,9 @@ def filesystem_candidates(
         for kind_dir in sorted(root.iterdir() if root.is_dir() else []):
             if not kind_dir.is_dir() or kind_dir.name not in valid_kinds:
                 continue
-            for implementation in sorted(path for path in kind_dir.iterdir() if path.is_dir()):
+            for implementation in sorted(
+                path for path in kind_dir.iterdir() if path.is_dir()
+            ):
                 entry = implementation / "adapter"
                 if entry.is_file() and os.access(entry, os.X_OK):
                     found.append(
@@ -125,7 +126,9 @@ def installed_plugin_candidates(valid_kinds: set[str]) -> list[AdapterCandidate]
     return candidates
 
 
-def index_candidates(candidates: list[AdapterCandidate]) -> dict[tuple[str, str], AdapterCandidate]:
+def index_candidates(
+    candidates: list[AdapterCandidate],
+) -> dict[tuple[str, str], AdapterCandidate]:
     indexed: dict[tuple[str, str], AdapterCandidate] = {}
     for candidate in candidates:
         key = (candidate.kind, candidate.name)

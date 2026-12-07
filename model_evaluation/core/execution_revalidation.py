@@ -51,9 +51,7 @@ def _revalidate_managed_platform(
     platform: dict,
     expected: dict,
 ) -> tuple[dict, dict, dict]:
-    device_client = orchestrator.registry.get(
-        "device", platform["device"]["adapter"]
-    )
+    device_client = orchestrator.registry.get("device", platform["device"]["adapter"])
     device_params = adapter_parameters(platform, "device")
     runtime_params = adapter_parameters(platform, "runtime")
     current_device = orchestrator._invoke(
@@ -71,8 +69,8 @@ def _revalidate_managed_platform(
     if current_device["vendor"] != expected["device"]["vendor"] or got != wanted:
         raise CompatibilityError(
             "device facts changed after planning: expected vendor/devices="
-            f'{expected["device"]["vendor"]}/{sorted(wanted)}, '
-            f'got={current_device["vendor"]}/{sorted(got)}'
+            f"{expected['device']['vendor']}/{sorted(wanted)}, "
+            f"got={current_device['vendor']}/{sorted(got)}"
         )
 
     device_patch = orchestrator._invoke(
@@ -105,8 +103,8 @@ def _revalidate_managed_platform(
     if runtime["family"] != expected["runtime"]["family"] or not runtime["available"]:
         raise CompatibilityError(
             "runtime facts changed after planning: expected "
-            f'{expected["runtime"]["family"]}, got={runtime.get("family")} '
-            f'available={runtime.get("available")}'
+            f"{expected['runtime']['family']}, got={runtime.get('family')} "
+            f"available={runtime.get('available')}"
         )
     expected_version = expected["runtime"].get("version")
     if (
@@ -115,7 +113,7 @@ def _revalidate_managed_platform(
     ):
         raise CompatibilityError(
             "runtime version changed after planning: expected "
-            f'{expected_version}, got={runtime.get("version")}'
+            f"{expected_version}, got={runtime.get('version')}"
         )
 
     pair = device_runtime_compatibility(current_device, runtime)
@@ -196,8 +194,7 @@ def _evaluate_requirements(
             {"compatible": False, "reports": reports},
         )
         raise CompatibilityError(
-            f"{name} requirements changed after planning: "
-            + "; ".join(report.reasons),
+            f"{name} requirements changed after planning: " + "; ".join(report.reasons),
             details={"diagnostics": report.diagnostics},
         )
 

@@ -4,11 +4,10 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Callable
+from typing import Callable
 
 import torch
 from safetensors import safe_open
-
 
 PartsResolver = Callable[
     [str, torch.Tensor, dict[str, Path]],
@@ -53,11 +52,7 @@ def _resolve_direct_key(
     if peer in locations:
         return peer
     return next(
-        (
-            left
-            for left, right in aliases.items()
-            if right == key and left in locations
-        ),
+        (left for left, right in aliases.items() if right == key and left in locations),
         None,
     )
 
@@ -92,17 +87,14 @@ def validate_serialized_state(
 
         for part_key, part_reference in parts:
             derived = _read_tensor(locations, part_key)
-            if (
-                derived.dtype != part_reference.dtype
-                or tuple(derived.shape) != tuple(part_reference.shape)
+            if derived.dtype != part_reference.dtype or tuple(derived.shape) != tuple(
+                part_reference.shape
             ):
                 raise RuntimeError(
                     f"serialized contract mismatch for {key} via {part_key}"
                 )
             if not torch.equal(derived, part_reference):
-                maximum = float(
-                    (derived.float() - part_reference.float()).abs().max()
-                )
+                maximum = float((derived.float() - part_reference.float()).abs().max())
                 raise RuntimeError(
                     f"serialized source-equivalence mismatch for {key} "
                     f"via {part_key}: max_abs={maximum}"
@@ -121,9 +113,7 @@ def validate_serialized_state(
         raise RuntimeError(f"serialized tensors missing: {unresolved[:20]}")
     unexpected = sorted(set(locations) - covered)
     if unexpected:
-        raise RuntimeError(
-            f"unexpected serialized tensor keys: {unexpected[:20]}"
-        )
+        raise RuntimeError(f"unexpected serialized tensor keys: {unexpected[:20]}")
     return {
         "keys": len(target_state),
         "serialized_keys": len(covered),

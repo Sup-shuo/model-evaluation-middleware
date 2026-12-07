@@ -1,14 +1,21 @@
 from __future__ import annotations
 
-import sys
 import subprocess
-import uuid
+import sys
 import time
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
-from model_evaluation.core.errors import AdapterExecutionError, AdapterProtocolError, ConfigError
-from model_evaluation.core.registry.operation_contracts import validate_operation_input, validate_operation_output
+from model_evaluation.core.errors import (
+    AdapterExecutionError,
+    AdapterProtocolError,
+    ConfigError,
+)
+from model_evaluation.core.registry.operation_contracts import (
+    validate_operation_input,
+    validate_operation_output,
+)
 from model_evaluation.core.registry.plugin_discovery import (
     adapter_search_roots,
     filesystem_candidates,
@@ -20,32 +27,58 @@ from model_evaluation.core.security import adapter_subprocess_env, redact_text
 from model_evaluation.core.serialization import json_dumps_strict, json_loads_strict
 
 PROTOCOL_VERSION = "1.0"
-VALID_KINDS = {"device", "runtime", "environment", "backend", "dataset", "binding", "evaluator"}
+VALID_KINDS = {
+    "device",
+    "runtime",
+    "environment",
+    "backend",
+    "dataset",
+    "binding",
+    "evaluator",
+}
 SUPPORTED_SHARED_SCHEMAS = {
-    "device_descriptor":"1.0", "runtime_descriptor":"1.0", "environment_descriptor":"1.0",
-    "process_spec":"1.0", "service_descriptor":"1.0", "dataset_artifact":"1.0",
-    "framework_task_artifact":"1.0", "canonical_result":"1.0", "requirement_set":"1.0",
-    "capability_set":"1.0", "env_patch":"1.0", "backend_start_plan":"1.1",
-    "backend_preflight_plan":"1.0", "preflight_probe_result":"1.0",
+    "device_descriptor": "1.0",
+    "runtime_descriptor": "1.0",
+    "environment_descriptor": "1.0",
+    "process_spec": "1.0",
+    "service_descriptor": "1.0",
+    "dataset_artifact": "1.0",
+    "framework_task_artifact": "1.0",
+    "canonical_result": "1.0",
+    "requirement_set": "1.0",
+    "capability_set": "1.0",
+    "env_patch": "1.0",
+    "backend_start_plan": "1.1",
+    "backend_preflight_plan": "1.0",
+    "preflight_probe_result": "1.0",
 }
 
 
 def _adapter_process_env() -> dict[str, str]:
     env = adapter_subprocess_env()
-    env["MODEL_EVAL_CONTROLLER_PYTHON"] = str(Path(sys.executable).resolve())
+    env["MODEL_EVAL_CONTROLLER_PYTHON"] = str(Path(sys.executable).absolute())
     return env
 
+
 def _validate_adapter_name(name: str) -> None:
-    if not name or "/" in name or "\\" in name or name in {".",".."}:
-        raise AdapterProtocolError(f"adapter name must be one filesystem component: {name!r}")
+    if not name or "/" in name or "\\" in name or name in {".", ".."}:
+        raise AdapterProtocolError(
+            f"adapter name must be one filesystem component: {name!r}"
+        )
+
 
 def _validate_schema_versions(manifest: dict) -> None:
     for schema_name, version in (manifest.get("schema_versions") or {}).items():
-        supported=SUPPORTED_SHARED_SCHEMAS.get(schema_name)
+        supported = SUPPORTED_SHARED_SCHEMAS.get(schema_name)
         if supported is None:
-            raise AdapterProtocolError(f"adapter declares unknown shared schema {schema_name!r}")
+            raise AdapterProtocolError(
+                f"adapter declares unknown shared schema {schema_name!r}"
+            )
         if version != supported:
-            raise AdapterProtocolError(f"adapter shared schema {schema_name} version {version!r} is incompatible; Core supports {supported}")
+            raise AdapterProtocolError(
+                f"adapter shared schema {schema_name} version {version!r} is incompatible; Core supports {supported}"
+            )
+
 
 @dataclass(frozen=True)
 class AdapterIdentity:
@@ -55,16 +88,32 @@ class AdapterIdentity:
     path: Path
     manifest: dict
 
+
 class AdapterClient:
-    def __init__(self, identity: AdapterIdentity, schemas: SchemaStore, *, default_timeout: float = 5.0):
+    def __init__(
+        self,
+        identity: AdapterIdentity,
+        schemas: SchemaStore,
+        *,
+        default_timeout: float = 5.0,
+    ):
         self.identity = identity
         self.schemas = schemas
         self.default_timeout = default_timeout
         self.last_warnings: list[str] = []
 
-    def invoke(self, operation: str, input_obj: dict, *, context: dict | None = None, timeout: float | None = None) -> dict:
+    def invoke(
+        self,
+        operation: str,
+        input_obj: dict,
+        *,
+        context: dict | None = None,
+        timeout: float | None = None,
+    ) -> dict:
         if operation not in self.identity.manifest.get("operations", []):
-            raise AdapterProtocolError(f"adapter {self.identity.kind}/{self.identity.name} does not support {operation}")
+            raise AdapterProtocolError(
+                f"adapter {self.identity.kind}/{self.identity.name} does not support {operation}"
+            )
         validate_operation_input(self.schemas, self.identity.kind, operation, input_obj)
         request = {
             "api_version": PROTOCOL_VERSION,
@@ -97,8 +146,12 @@ class AdapterClient:
         try:
             response = json_loads_strict(proc.stdout)
         except Exception as exc:
-            secret_values=[str(input_obj.get('auth_value'))] if input_obj.get('auth_value') else []
-            stderr = redact_text(proc.stderr.strip()[-2000:],secret_values)
+            secret_values = (
+                [str(input_obj.get("auth_value"))]
+                if input_obj.get("auth_value")
+                else []
+            )
+            stderr = redact_text(proc.stderr.strip()[-2000:], secret_values)
             raise AdapterProtocolError(
                 f"adapter {self.identity.kind}/{self.identity.name} returned invalid JSON; stderr={stderr!r}"
             ) from exc
@@ -106,7 +159,9 @@ class AdapterClient:
         if response.get("request_id") != request["request_id"]:
             raise AdapterProtocolError("adapter response request_id mismatch")
         if response.get("api_version") != PROTOCOL_VERSION:
-            raise AdapterProtocolError(f"adapter response API version must be exactly {PROTOCOL_VERSION}")
+            raise AdapterProtocolError(
+                f"adapter response API version must be exactly {PROTOCOL_VERSION}"
+            )
         self.last_warnings = [str(x) for x in (response.get("warnings") or [])]
         # Protocol v1: ok=true must exit 0; ok=false must exit non-zero.
         if response["ok"] and proc.returncode != 0:
@@ -120,11 +175,22 @@ class AdapterClient:
         if not response["ok"]:
             err = response["error"]
             raise AdapterExecutionError(
-                err["code"], redact_text(err["message"],[str(input_obj.get('auth_value'))] if input_obj.get('auth_value') else []), retryable=bool(err.get("retryable")), details=err.get("details") or {}
+                err["code"],
+                redact_text(
+                    err["message"],
+                    [str(input_obj.get("auth_value"))]
+                    if input_obj.get("auth_value")
+                    else [],
+                ),
+                retryable=bool(err.get("retryable")),
+                details=err.get("details") or {},
             )
         output = response["output"]
-        validate_operation_output(self.schemas, self.identity.kind, operation, output, input_obj=input_obj)
+        validate_operation_output(
+            self.schemas, self.identity.kind, operation, output, input_obj=input_obj
+        )
         return output
+
 
 class AdapterRegistry:
     def __init__(
@@ -163,7 +229,9 @@ class AdapterRegistry:
         for key, candidate in sorted(self._candidate_index().items()):
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                raise AdapterProtocolError("adapter discovery exceeded global bounded timeout")
+                raise AdapterProtocolError(
+                    "adapter discovery exceeded global bounded timeout"
+                )
             identity = self._load_identity(
                 candidate.kind,
                 candidate.name,
@@ -174,7 +242,14 @@ class AdapterRegistry:
         self._items = found
         return dict(found)
 
-    def _load_identity(self, expected_kind: str, expected_name: str, entry: Path, *, manifest_timeout: float | None=None) -> AdapterIdentity:
+    def _load_identity(
+        self,
+        expected_kind: str,
+        expected_name: str,
+        entry: Path,
+        *,
+        manifest_timeout: float | None = None,
+    ) -> AdapterIdentity:
         _validate_adapter_name(expected_name)
         manifest = self._read_manifest(entry, timeout=manifest_timeout)
         self.schemas.validate("adapter_manifest", manifest)
@@ -190,23 +265,36 @@ class AdapterRegistry:
                 f"unsupported adapter API {manifest['adapter_api']}; this release accepts exactly {PROTOCOL_VERSION}"
             )
         return AdapterIdentity(
-            expected_kind, expected_name, manifest["version"], entry.resolve(), manifest,
+            expected_kind,
+            expected_name,
+            manifest["version"],
+            entry.resolve(),
+            manifest,
         )
 
-    def _read_manifest(self, entry: Path, *, timeout: float | None=None) -> dict:
+    def _read_manifest(self, entry: Path, *, timeout: float | None = None) -> dict:
         try:
             proc = subprocess.run(
-                [str(entry), "manifest"], text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                timeout=timeout or self.manifest_timeout, check=False, env=_adapter_process_env()
+                [str(entry), "manifest"],
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                timeout=timeout or self.manifest_timeout,
+                check=False,
+                env=_adapter_process_env(),
             )
         except subprocess.TimeoutExpired as exc:
             raise AdapterProtocolError(f"adapter manifest timed out: {entry}") from exc
         if proc.returncode != 0:
-            raise AdapterProtocolError(f"adapter manifest failed: {entry}: {redact_text(proc.stderr.strip())}")
+            raise AdapterProtocolError(
+                f"adapter manifest failed: {entry}: {redact_text(proc.stderr.strip())}"
+            )
         try:
             return json_loads_strict(proc.stdout)
         except Exception as exc:
-            raise AdapterProtocolError(f"adapter manifest is not JSON: {entry}") from exc
+            raise AdapterProtocolError(
+                f"adapter manifest is not JSON: {entry}"
+            ) from exc
 
     def exists(self, kind: str, name: str) -> bool:
         if kind not in VALID_KINDS:

@@ -1,12 +1,9 @@
-# Sanitized NVIDIA validation record
-
-This record intentionally omits usernames, private mount paths, hostnames and run
-identifiers. It documents product coverage, not trusted evidence.
+# NVIDIA A100 integration guide
 
 ## Environment
 
 - GPU: NVIDIA A100-SXM4-40GB
-- GPU count: one for the normal runs; two with tensor parallelism for the 27B run
+- GPU allocation: one GPU for single-device inference or two for tensor parallelism
 - Driver: 550.90.07
 - Backend: vLLM 0.25.1, OpenAI-compatible Completions API
 - Evaluator: lm-evaluation-harness 0.4.13.dev0
@@ -14,33 +11,28 @@ identifiers. It documents product coverage, not trusted evidence.
 - Transformers: 5.14.1
 - Dataset: local BBH, 3-shot, 24 tasks, 5,761 effective examples
 
-## Exercised product behavior
+## Managed vLLM with lm-evaluation-harness
 
-- Separate Backend and Evaluator Python environments
-- Single-GPU and two-GPU tensor-parallel managed service startup
-- `local-completions` prompt-logprobs/echo capability check
-- Full result, task metrics, raw output and optional sample publication
-- Graceful owned-process cleanup with no remaining listener
+Configure separate Backend and Evaluator Python environments. Select the GPU
+allocation in the System configuration and set tensor parallelism for the
+managed Backend. The `local-completions` integration requires prompt logprobs
+and echo support. The result directory contains task metrics, raw output and
+optional sample records. The controller cleans up the managed service after
+evaluation.
 
 ## EvalScope existing-service smoke
 
-- GPU: one NVIDIA A100
-- Backend: an already-running vLLM 0.25.1 OpenAI-compatible Chat service
-- Model: `Qwen/Qwen3.5-4B`, BF16
-- Evaluator: EvalScope 1.10.0 in a dedicated Conda environment
-- Benchmark: GSM8K test split, explicit 0-shot, one effective sample via `--smoke`
-- Result: terminal success, clean cleanup with Backend status `not_owned`, canonical
-  `accuracy=0.0`, and successful `result-check`
-- Reports: `result-summary.txt` and `result-summary.svg` generated
-
-The one-sample value is recorded only to verify execution and normalization; it is
-not a representative GSM8K score. The external service remained running after the
-evaluation.
+Point the Backend configuration at an existing vLLM 0.25.1 OpenAI-compatible
+Chat service. Configure EvalScope 1.10.0 in a dedicated Conda environment, select
+the GSM8K test split and set zero-shot evaluation. Use `--smoke` to limit the
+example to one sample and `--render-summary` to produce TXT and SVG summaries.
+Check that the result maps EvalScope's `mean_acc` to `accuracy`. The controller
+leaves the external service running.
 
 ```bash
 eval-manager check --system-config <nvidia-system> --evaluation-config <evalscope-gsm8k> --smoke
 eval-manager run --system-config <nvidia-system> --evaluation-config <evalscope-gsm8k> --smoke --render-summary
-eval-manager result-check results/<run-id>
+eval-manager result-check "results/<platform>/<original-model>/<run-id>"
 ```
 
 ## Reproduction shape
@@ -49,8 +41,7 @@ eval-manager result-check results/<run-id>
 eval-manager validate --system-config <nvidia-system> --evaluation-config <full-bbh>
 eval-manager doctor   --system-config <nvidia-system> --evaluation-config <full-bbh>
 eval-manager run      --system-config <nvidia-system> --evaluation-config <full-bbh>
-eval-manager inspect  results/<run-id>
+eval-manager inspect  "results/<platform>/<original-model>/<run-id>"
 ```
 
-Machine-specific paths and credentials are deliberately not published. A user
-must supply them in the System configuration.
+Provide local paths and any required credentials through your configuration.

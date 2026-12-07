@@ -3,6 +3,7 @@
   "$id": "evalscope.user_parameters.schema.json",
   "type": "object",
   "additionalProperties": false,
+  "dependentRequired": {"mmstar_answer_protocol": ["max_tokens"]},
   "properties": {
     "executable": {"type": "string", "minLength": 1},
     "expected_version": {"type": "string", "minLength": 1},
@@ -18,6 +19,7 @@
     "top_p": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
     "top_k": {"type": "integer", "minimum": -1},
     "max_tokens": {"type": "integer", "minimum": 1},
+    "mmstar_answer_protocol": {"enum": ["thinking", "direct"]},
     "request_timeout": {"type": "number", "exclusiveMinimum": 0},
     "max_retries": {"type": "integer", "minimum": 0},
     "preflight_timeout_seconds": {"type": "number", "exclusiveMinimum": 0},

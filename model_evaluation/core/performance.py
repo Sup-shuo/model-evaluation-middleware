@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from typing import Any
 
-
 TOKEN_FIELDS = ("prompt_tokens", "completion_tokens", "total_tokens")
 
 

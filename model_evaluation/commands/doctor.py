@@ -6,9 +6,9 @@ from pathlib import Path
 
 from model_evaluation.commands.render import render_doctor
 from model_evaluation.core.artifact_modality import modality_skip
-from model_evaluation.core.config.platform import adapter_parameters
+from model_evaluation.core.dispatch_inputs import check_backend_inputs
+from model_evaluation.core.errors import ModelEvalError
 from model_evaluation.core.security import redact_diagnostic
-
 
 EVALUATOR_DOCTOR_RPC_TIMEOUT_SECONDS = 30
 
@@ -41,7 +41,14 @@ def _prepare_process(
     )
 
 
-def _evaluator_check(app, orchestrator, evaluator: dict, cache_root: str, platform: dict, resolved_platform: dict) -> tuple[dict, list]:
+def _evaluator_check(
+    app,
+    orchestrator,
+    evaluator: dict,
+    cache_root: str,
+    platform: dict,
+    resolved_platform: dict,
+) -> tuple[dict, list]:
     client = app.registry.get("evaluator", evaluator["framework"]["adapter"])
     warnings: list = []
     try:
@@ -100,7 +107,16 @@ def _evaluator_check(app, orchestrator, evaluator: dict, cache_root: str, platfo
         return {"status": "failed", "error": f"{type(exc).__name__}: {exc}"}, warnings
 
 
-def _backend_check(app, orchestrator, child: dict, cache_root: str, platform: dict, resolved_platform: dict, model: dict, deployment: dict) -> tuple[dict, list]:
+def _backend_check(
+    app,
+    orchestrator,
+    child: dict,
+    cache_root: str,
+    platform: dict,
+    resolved_platform: dict,
+    model: dict,
+    deployment: dict,
+) -> tuple[dict, list]:
     if deployment["management"]["mode"] != "managed":
         return {"status": "deferred_external"}, []
     warnings: list = []
@@ -177,7 +193,9 @@ def _doctor_row(app, orchestrator, child: dict, cache_root: str) -> dict:
     resolved_platform = child["resolved"].get("platform") or {}
     model = specs["model"]
     metadata = model.get("metadata") or {}
-    model_id = model.get("experiment_id") or metadata.get("experiment_id") or model["id"]
+    model_id = (
+        model.get("experiment_id") or metadata.get("experiment_id") or model["id"]
+    )
     row = {
         "model_id": model_id,
         "model_label": model.get("label") or metadata.get("label") or model_id,
@@ -185,8 +203,12 @@ def _doctor_row(app, orchestrator, child: dict, cache_root: str) -> dict:
         "benchmark": specs["benchmark"]["id"],
         "compatibility": child["compatibility"]["status"],
         "reasons": child["compatibility"].get("reasons") or [],
-        "backend_environment": (resolved_platform.get("backend_environment") or {}).get("identity"),
-        "evaluation_environment": (resolved_platform.get("evaluation_environment") or {}).get("identity"),
+        "backend_environment": (resolved_platform.get("backend_environment") or {}).get(
+            "identity"
+        ),
+        "evaluation_environment": (
+            resolved_platform.get("evaluation_environment") or {}
+        ).get("identity"),
         "runtime": (resolved_platform.get("runtime") or {}).get("family"),
         "devices": [
             device.get("id")
@@ -200,6 +222,16 @@ def _doctor_row(app, orchestrator, child: dict, cache_root: str) -> dict:
     if skip:
         row["checks"]["artifact_modality"] = {"status": "skipped", **skip}
         row["reasons"] = [*row["reasons"], skip["message"]]
+        return row
+    try:
+        check_backend_inputs(app.registry, child)
+    except ModelEvalError as exc:
+        row["checks"]["backend_inputs"] = {
+            "status": "failed",
+            "code": exc.code,
+            "error": str(exc),
+        }
+        row["reasons"] = [*row["reasons"], str(exc)]
         return row
     evaluator, evaluator_warnings = _evaluator_check(
         app,

@@ -35,7 +35,7 @@ eval-manager doctor   --system-config <metax-system> --evaluation-config <bbh-ev
 eval-manager run      --system-config <metax-system> --evaluation-config <bbh-evaluation> --smoke
 # Omit --smoke for the complete configured benchmark.
 eval-manager run      --system-config <metax-system> --evaluation-config <bbh-evaluation>
-eval-manager inspect  results/<run-id>
+eval-manager inspect  "results/<platform>/<original-model>/<run-id>"
 ```
 
 Machine-specific paths must be supplied in the System configuration.

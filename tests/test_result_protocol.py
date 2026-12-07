@@ -10,7 +10,6 @@ from model_evaluation.core.result_product import inspect_run_product
 from model_evaluation.core.schema.validator import SchemaStore
 from model_evaluation.results import load_run
 
-
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -138,7 +137,10 @@ class ResultProtocolTests(unittest.TestCase):
             "benchmark": "bbh",
             "framework": "lm_eval",
             "metrics": metric,
-            "raw_result": {"path": "raw/framework_result.json", "media_type": "application/json"},
+            "raw_result": {
+                "path": "raw/framework_result.json",
+                "media_type": "application/json",
+            },
             "breakdowns": {
                 "summary": {
                     "id": "bbh",
@@ -249,7 +251,9 @@ class ResultProtocolTests(unittest.TestCase):
                 "1.0",
             )
             artifacts = loaded.artifacts()
-            self.assertEqual([artifact.kind for artifact in artifacts], ["raw", "sample"])
+            self.assertEqual(
+                [artifact.kind for artifact in artifacts], ["raw", "sample"]
+            )
             self.assertTrue(all(artifact.path.is_file() for artifact in artifacts))
             summary = loaded.metrics.summary()
             summary["accuracy"]["value"] = 0.0
@@ -319,6 +323,18 @@ class ResultProtocolTests(unittest.TestCase):
             with self.assertRaisesRegex(ResultProductError, "metadata.finished_at"):
                 inspect_run_product(run, self.schemas)
 
+    def test_cross_file_run_scope_mismatch_is_rejected(self):
+        with tempfile.TemporaryDirectory() as td:
+            run = self._success(Path(td))
+            config_path = run / "config/run_config.json"
+            config = json.loads(config_path.read_text(encoding="utf-8"))
+            _write(config_path, {**config, "run_mode": "full", "sample_limit": None})
+            metrics_path = run / "metrics.json"
+            metrics = json.loads(metrics_path.read_text(encoding="utf-8"))
+            _write(metrics_path, {**metrics, "run_mode": "smoke", "sample_limit": 1})
+            with self.assertRaisesRegex(ResultProductError, "run_mode"):
+                inspect_run_product(run, self.schemas)
+
     def test_cross_file_metric_mismatch_is_rejected(self):
         with tempfile.TemporaryDirectory() as td:
             run = self._success(Path(td))
@@ -334,7 +350,9 @@ class ResultProtocolTests(unittest.TestCase):
             result = json.loads((run / "result.json").read_text(encoding="utf-8"))
             result["breakdowns"]["summary"]["metrics"]["accuracy"]["value"] = 0.1
             _write(run / "result.json", result)
-            with self.assertRaisesRegex(ResultProductError, "breakdown summary metrics"):
+            with self.assertRaisesRegex(
+                ResultProductError, "breakdown summary metrics"
+            ):
                 inspect_run_product(run, self.schemas)
 
     def test_success_requires_clean_cleanup_and_no_error(self):
@@ -370,7 +388,11 @@ class ResultProtocolTests(unittest.TestCase):
             run = Path(td) / "failed_bbh_20260815-120000"
             (run / "logs").mkdir(parents=True)
             (run / "logs" / "core_error.log").write_text("failed\n", encoding="utf-8")
-            error = {"type": "ProcessError", "code": "PROCESS_ERROR", "message": "failed"}
+            error = {
+                "type": "ProcessError",
+                "code": "PROCESS_ERROR",
+                "message": "failed",
+            }
             cleanup = {"status": "clean", "backend": {"status": "not_started"}}
             terminal = {
                 "schema_version": "1.0",

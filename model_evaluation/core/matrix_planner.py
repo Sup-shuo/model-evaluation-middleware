@@ -6,10 +6,9 @@ from itertools import product
 
 from model_evaluation.core.config.overrides import validate_run_overrides
 from model_evaluation.core.errors import ConfigError
+from model_evaluation.core.execution_plan import validate_execution_plan
 from model_evaluation.core.identifiers import stable_id
 from model_evaluation.core.planner import Planner
-from model_evaluation.core.execution_plan import validate_execution_plan
-
 
 AXES = ("model", "platform", "deployment", "benchmark", "evaluation")
 AXIS_KEYS = {
@@ -24,8 +23,7 @@ _DEFAULT_MAX_COMBINATIONS = 100_000
 
 def _excluded(combo: dict[str, str], rules: list[dict]) -> bool:
     return any(
-        all(combo.get(key) == value for key, value in rule.items())
-        for rule in rules
+        all(combo.get(key) == value for key, value in rule.items()) for rule in rules
     )
 
 
@@ -166,9 +164,7 @@ class MatrixPlanner:
         planner = self._planner(specs)
         plans = [planner.build(run, cache=cache) for run in runs]
         incompatible = sum(
-            1
-            for plan in plans
-            if plan["compatibility"]["status"] == "incompatible"
+            1 for plan in plans if plan["compatibility"]["status"] == "incompatible"
         )
         obj = {
             "schema_version": "1.0",

@@ -7,36 +7,41 @@ from pathlib import Path
 
 from model_evaluation import package_root
 from model_evaluation.commands.adapters import check_adapter_root
-from model_evaluation.commands.evaluate import run_automatic_evaluation
+from model_evaluation.commands.configuration import handle_config_command
 from model_evaluation.commands.doctor import (
-    EVALUATOR_DOCTOR_RPC_TIMEOUT_SECONDS,
+    EVALUATOR_DOCTOR_RPC_TIMEOUT_SECONDS as EVALUATOR_DOCTOR_RPC_TIMEOUT_SECONDS,
+)
+from model_evaluation.commands.doctor import (
     run_doctor,
 )
+from model_evaluation.commands.evaluate import run_automatic_evaluation
+from model_evaluation.commands.execution import (
+    _handle_matrix,
+    _handle_plan_or_run,
+)
+from model_evaluation.commands.execution import (
+    _render_batch_summaries as _execution_render_batch_summaries,
+)
+from model_evaluation.commands.execution import (
+    _render_run_summary as _execution_render_run_summary,
+)
+from model_evaluation.commands.output import doctor_dump as doctor_dump
+from model_evaluation.commands.output import dump
+from model_evaluation.commands.parser import build_parser
 from model_evaluation.commands.render import render_inspection
 from model_evaluation.commands.workflow import run_check
-from model_evaluation.commands.configuration import handle_config_command
-from model_evaluation.commands.parser import build_parser
 from model_evaluation.core.app import Application
+from model_evaluation.core.batch_product import inspect_batch_product
 from model_evaluation.core.config.deployment import resolve_deployment_profile
 from model_evaluation.core.config.evaluation import resolve_evaluation_profile
 from model_evaluation.core.errors import ConfigError, ModelEvalError
 from model_evaluation.core.files import atomic_json
 from model_evaluation.core.result_product import inspect_run_product
-from model_evaluation.core.batch_product import inspect_batch_product
 from model_evaluation.environment_snapshot import (
     controller_environment_snapshot,
     requirements_lock_text,
 )
 from model_evaluation.onboarding import HARDWARE_TEMPLATES, initialize_project
-
-
-from model_evaluation.commands.execution import (
-    _handle_matrix,
-    _handle_plan_or_run,
-    _render_batch_summaries as _execution_render_batch_summaries,
-    _render_run_summary as _execution_render_run_summary,
-)
-from model_evaluation.commands.output import doctor_dump, dump
 
 
 def _render_run_summary(path: str | Path) -> dict[str, str]:
@@ -123,7 +128,9 @@ def _handle_bootstrap(args: argparse.Namespace) -> bool:
             if args.guided
             else {
                 "hardware": args.hardware,
-                "devices": () if args.hardware == "cpu" else _parse_devices(args.devices),
+                "devices": ()
+                if args.hardware == "cpu"
+                else _parse_devices(args.devices),
                 "model_id": args.model_id,
                 "model_ref": args.model_ref,
                 "models_root": args.models_root,
@@ -197,7 +204,9 @@ def _handle_introspection(args: argparse.Namespace, app: Application) -> bool:
 def _handle_validate(args: argparse.Namespace, app: Application) -> None:
     if args.run:
         if args.smoke:
-            raise ConfigError("--smoke 不能修改已有 RunSpec；请从 System/Evaluation 配置重新生成计划")
+            raise ConfigError(
+                "--smoke 不能修改已有 RunSpec；请从 System/Evaluation 配置重新生成计划"
+            )
         run = app.specs.resolve_run(args.run)
         bundle = app.specs.resolve_bundle(run)
         _, deployment_resolution = resolve_deployment_profile(

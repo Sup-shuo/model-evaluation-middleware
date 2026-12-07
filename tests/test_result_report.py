@@ -9,7 +9,6 @@ from pathlib import Path
 
 from model_evaluation import result_report as REPORT
 
-
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -28,9 +27,7 @@ class ResultReportTests(unittest.TestCase):
                     "leaderboard_bbh_local_boolean_expressions": {
                         "version": 1,
                         "num_fewshot": 3,
-                        "metrics": {
-                            "acc_norm,none": {"value": 1.0, "stderr": 0.1}
-                        },
+                        "metrics": {"acc_norm,none": {"value": 1.0, "stderr": 0.1}},
                         "sample_count": {"effective": 250},
                     }
                 },
@@ -116,6 +113,12 @@ class ResultReportTests(unittest.TestCase):
             REPORT.write_svg(lines, svg)
             self.assertIn("<svg", svg.read_text(encoding="utf-8"))
 
+    def test_grouped_report_uses_project_not_platform_directory(self):
+        project = Path("/example/project")
+        run = project / "results" / "cpu" / "model" / "run"
+        lines = REPORT.environment_lines(run, {}, {})
+        self.assertIn(f"  Project        : {project}", lines)
+
     def test_write_run_report_saves_default_text_and_svg(self):
         with tempfile.TemporaryDirectory() as temp:
             run = self.make_run(Path(temp))
@@ -137,6 +140,7 @@ class ResultReportTests(unittest.TestCase):
             )
             self.assertEqual(process.returncode, 0, process.stderr)
             self.assertIn("Summary: accuracy=0.500000", process.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

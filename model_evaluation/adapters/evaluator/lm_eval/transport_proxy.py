@@ -71,14 +71,18 @@ def _forward(request, *, timeout: float, limit: int):
             return response.status, response.headers, read_limited(response, limit)
     except urllib.error.HTTPError as exc:
         if 300 <= int(exc.code) < 400:
-            return 502, {"Content-Type": "application/json"}, (
-                b'{"error":"upstream redirect refused"}'
+            return (
+                502,
+                {"Content-Type": "application/json"},
+                (b'{"error":"upstream redirect refused"}'),
             )
         try:
             return exc.code, exc.headers, read_limited(exc, limit)
         except ValueError:
-            return 502, {"Content-Type": "application/json"}, (
-                b'{"error":"upstream response too large"}'
+            return (
+                502,
+                {"Content-Type": "application/json"},
+                (b'{"error":"upstream response too large"}'),
             )
     except Exception as exc:
         payload = json.dumps({"error": str(exc)}, allow_nan=False).encode()
@@ -164,8 +168,7 @@ def _handler(namespace, routes, api_key: str, usage: UsageAccumulator | None):
             headers = {
                 key: value
                 for key, value in self.headers.items()
-                if key.lower() not in HOP_HEADERS
-                and key.lower() != "authorization"
+                if key.lower() not in HOP_HEADERS and key.lower() != "authorization"
             }
             if namespace.auth_mode == "inject":
                 headers["Authorization"] = f"Bearer {api_key}"
@@ -218,9 +221,7 @@ def main() -> None:
         raise SystemExit(f"{SECRET_ENV} required")
     routes = _validated_routes(namespace)
     usage = (
-        UsageAccumulator(Path(namespace.usage_file))
-        if namespace.usage_file
-        else None
+        UsageAccumulator(Path(namespace.usage_file)) if namespace.usage_file else None
     )
     server = Server(
         ("127.0.0.1", 0),

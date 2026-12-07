@@ -11,32 +11,40 @@ from model_evaluation.core.errors import (
     OrchestrationInterruptedError,
     StaleProcessError,
 )
-from model_evaluation.core.matrix_config import MatrixRepository, MatrixSchemas
+from model_evaluation.core.matrix_config import MatrixRepository as MatrixRepository
+from model_evaluation.core.matrix_config import MatrixSchemas as MatrixSchemas
 from model_evaluation.core.matrix_execution import execute_matrix
-from model_evaluation.core.matrix_product import MatrixProductMixin
 from model_evaluation.core.matrix_planner import (
-    MatrixPlanner,
-    finalize_matrix_plan,
-    verify_matrix_plan,
+    MatrixPlanner as MatrixPlanner,
 )
+from model_evaluation.core.matrix_planner import (
+    finalize_matrix_plan as finalize_matrix_plan,
+)
+from model_evaluation.core.matrix_planner import (
+    verify_matrix_plan as verify_matrix_plan,
+)
+from model_evaluation.core.matrix_product import MatrixProductMixin
 from model_evaluation.core.resources import ResourceManager
-from model_evaluation.core.result_relocation import ResultRelocationMap, load_result_relocation
+from model_evaluation.core.result_relocation import (
+    ResultRelocationMap,
+    load_result_relocation,
+)
+
 
 class MatrixExecutor(MatrixProductMixin):
     @staticmethod
-    def _failure_requires_hard_stop(exc: BaseException, cleanup_status: str | None) -> bool:
+    def _failure_requires_hard_stop(
+        exc: BaseException, cleanup_status: str | None
+    ) -> bool:
         # Never continue a batch when Core-owned process cleanup is incomplete,
         # even if a more useful primary error (OOM/backend failure/etc.) is kept.
-        return (
-            cleanup_status == "incomplete"
-            or isinstance(
-                exc,
-                (
-                    CleanupCriticalError,
-                    OrchestrationInterruptedError,
-                    StaleProcessError,
-                ),
-            )
+        return cleanup_status == "incomplete" or isinstance(
+            exc,
+            (
+                CleanupCriticalError,
+                OrchestrationInterruptedError,
+                StaleProcessError,
+            ),
         )
 
     def __init__(
@@ -57,21 +65,37 @@ class MatrixExecutor(MatrixProductMixin):
 
     @staticmethod
     def _batch_timezone(matrix_plan: dict) -> ZoneInfo:
-        names={
-            str((((plan.get('resolved') or {}).get('specs') or {}).get('platform') or {}).get('metadata',{}).get('timezone'))
-            for plan in (matrix_plan.get('plans') or [])
-            if ((((plan.get('resolved') or {}).get('specs') or {}).get('platform') or {}).get('metadata',{}).get('timezone'))
+        names = {
+            str(
+                (
+                    ((plan.get("resolved") or {}).get("specs") or {}).get("platform")
+                    or {}
+                )
+                .get("metadata", {})
+                .get("timezone")
+            )
+            for plan in (matrix_plan.get("plans") or [])
+            if (
+                (
+                    ((plan.get("resolved") or {}).get("specs") or {}).get("platform")
+                    or {}
+                )
+                .get("metadata", {})
+                .get("timezone")
+            )
         }
         if len(names) > 1:
-            raise ConfigError(f'matrix child plans declare multiple result timezones: {sorted(names)}')
-        name=next(iter(names),'Asia/Shanghai')
+            raise ConfigError(
+                f"matrix child plans declare multiple result timezones: {sorted(names)}"
+            )
+        name = next(iter(names), "Asia/Shanghai")
         try:
             return ZoneInfo(name)
         except ZoneInfoNotFoundError as exc:
-            raise ConfigError(f'system timezone is unavailable: {name!r}') from exc
+            raise ConfigError(f"system timezone is unavailable: {name!r}") from exc
 
     @classmethod
-    def _batch_id(cls, matrix_plan: dict, *, when: datetime|None=None) -> str:
+    def _batch_id(cls, matrix_plan: dict, *, when: datetime | None = None) -> str:
         instant = when or datetime.now(timezone.utc)
         if instant.tzinfo is None:
             instant = instant.replace(tzinfo=timezone.utc)
@@ -81,9 +105,13 @@ class MatrixExecutor(MatrixProductMixin):
 
     @classmethod
     def _batch_now(cls, matrix_plan: dict) -> str:
-        return datetime.now(cls._batch_timezone(matrix_plan)).isoformat(timespec='seconds')
+        return datetime.now(cls._batch_timezone(matrix_plan)).isoformat(
+            timespec="seconds"
+        )
 
-    def _allocate_batch_dir(self, matrix_plan: dict, *, when: datetime|None=None) -> Path:
+    def _allocate_batch_dir(
+        self, matrix_plan: dict, *, when: datetime | None = None
+    ) -> Path:
         root = self.results_root / "_batches"
         root.mkdir(parents=True, exist_ok=True)
         base = self._batch_id(matrix_plan, when=when)
@@ -95,7 +123,7 @@ class MatrixExecutor(MatrixProductMixin):
                 return candidate
             except FileExistsError:
                 continue
-        raise ConfigError(f'could not allocate a unique batch directory for {base!r}')
+        raise ConfigError(f"could not allocate a unique batch directory for {base!r}")
 
     @staticmethod
     def _safe_confined_path(
@@ -123,7 +151,7 @@ class MatrixExecutor(MatrixProductMixin):
             raise ValueError(f"{label} is not a directory: {path}")
         return path
 
-    def _confined_batch_dir(self, value: str|Path) -> Path:
+    def _confined_batch_dir(self, value: str | Path) -> Path:
         base = (self.results_root / "_batches").resolve()
         path = self._safe_confined_path(
             value,
@@ -132,9 +160,7 @@ class MatrixExecutor(MatrixProductMixin):
             require_dir=True,
         )
         if path == base:
-            raise ConfigError(
-                f"resume directory must be a child of {base}: {path}"
-            )
+            raise ConfigError(f"resume directory must be a child of {base}: {path}")
         return path
 
     def _stored_path(
@@ -180,13 +206,9 @@ class MatrixExecutor(MatrixProductMixin):
                 raise ConfigError("batch status contains invalid run record")
             plan_id = str(row["plan_id"])
             if plan_id not in planned_ids:
-                raise ConfigError(
-                    f"batch status references unknown plan_id: {plan_id}"
-                )
+                raise ConfigError(f"batch status references unknown plan_id: {plan_id}")
             if plan_id in status:
-                raise ConfigError(
-                    f"batch status contains duplicate plan_id: {plan_id}"
-                )
+                raise ConfigError(f"batch status contains duplicate plan_id: {plan_id}")
             status[plan_id] = row
         return status
 

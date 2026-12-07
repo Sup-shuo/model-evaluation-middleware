@@ -9,7 +9,11 @@ from model_evaluation.core.compatibility import (
     facts_from_service,
     merge_fact_sets,
 )
-from model_evaluation.core.errors import CompatibilityError, ModelEvalError, ProcessError
+from model_evaluation.core.errors import (
+    CompatibilityError,
+    ModelEvalError,
+    ProcessError,
+)
 from model_evaluation.core.performance import build_performance
 from model_evaluation.core.results import iso_now, plan_timezone, publish_result
 from model_evaluation.core.run_lifecycle import RunContext
@@ -142,6 +146,7 @@ def _normalize_result(
         {
             "raw_result_root": evaluation_plan["raw_result_root"],
             "task": context.task,
+            "service": context.service,
             "run_metadata": {
                 "run_id": context.run_id,
                 "model": result_model,
@@ -182,7 +187,9 @@ def _validate_result(
     required_metrics = context.benchmark.get("metrics") or []
     if task_metrics.get("namespace") == "canonical":
         missing = [
-            name for name in required_metrics if name not in (result.get("metrics") or {})
+            name
+            for name in required_metrics
+            if name not in (result.get("metrics") or {})
         ]
         if missing:
             raise CompatibilityError(
@@ -239,6 +246,36 @@ def evaluate_and_publish(orchestrator, context: RunContext) -> None:
         evaluation_plan,
         result_model,
     )
+    execution = {}
+    process_metadata = evaluation_plan["process"].get("metadata") or {}
+    generation = process_metadata.get("comparison_generation")
+    if generation is not None:
+        execution["generation"] = generation
+    reproducibility = process_metadata.get("reproducibility")
+    comparison_evaluator = process_metadata.get("comparison_evaluator")
+    if reproducibility is not None:
+        execution["evaluator"] = {
+            **reproducibility,
+            **(comparison_evaluator or {}),
+            "framework_revision": process_metadata.get("framework_revision"),
+            "framework_dirty": process_metadata.get("framework_dirty"),
+        }
+    elif comparison_evaluator is not None:
+        execution["evaluator"] = comparison_evaluator
+    service = context.service
+    context_length = service.get("context_length")
+    evidence = ((service.get("metadata") or {}).get("capability_evidence") or {}).get(
+        "context_length"
+    )
+    if context_length is not None and evidence in {
+        "observed_models",
+        "observed_models_capped_by_configuration",
+        "declared_by_managed_start_config",
+    }:
+        execution["service_context_length"] = context_length
+        execution["service_context_evidence"] = evidence
+    if execution:
+        result.setdefault("metadata", {})["comparison_execution"] = execution
     framework = _validate_result(
         orchestrator,
         context,

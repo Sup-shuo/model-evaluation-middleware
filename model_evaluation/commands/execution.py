@@ -6,6 +6,7 @@ from pathlib import Path
 from model_evaluation import package_root
 from model_evaluation.commands.output import dump
 from model_evaluation.core.app import Application
+from model_evaluation.core.dispatch_inputs import check_plan_inputs
 from model_evaluation.core.errors import ConfigError, ResultProductError
 from model_evaluation.core.files import atomic_json
 from model_evaluation.core.result_product import inspect_run_product
@@ -40,9 +41,7 @@ def _render_batch_summaries(
     try:
         rows = json_loads_strict(runs_path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
-        raise ResultProductError(
-            f"cannot read batch runs: {runs_path}: {exc}"
-        ) from exc
+        raise ResultProductError(f"cannot read batch runs: {runs_path}: {exc}") from exc
     if not isinstance(rows, list):
         raise ResultProductError(f"batch runs must be a JSON array: {runs_path}")
     reports = []
@@ -81,9 +80,7 @@ def _handle_plan_or_run(args: argparse.Namespace, app: Application) -> bool:
             cache_root=args.cache_root or bundle.cache_root,
         )
         batch_dir, summary = executor.execute(plan)
-        runs = json_loads_strict(
-            (batch_dir / "runs.json").read_text(encoding="utf-8")
-        )
+        runs = json_loads_strict((batch_dir / "runs.json").read_text(encoding="utf-8"))
         successful = [row for row in runs if row.get("status") == "success"]
         if summary.get("failed") or summary.get("not_run") or len(successful) != 1:
             _emit_batch(batch_dir, summary)
@@ -104,7 +101,9 @@ def _handle_plan_or_run(args: argparse.Namespace, app: Application) -> bool:
     if args.cmd == "plan":
         if args.run:
             if args.smoke:
-                raise ConfigError("--smoke 不能修改已有 RunSpec；请从 System/Evaluation 配置重新生成计划")
+                raise ConfigError(
+                    "--smoke 不能修改已有 RunSpec；请从 System/Evaluation 配置重新生成计划"
+                )
             plan = app.plan(args.run)
         else:
             plan, _ = app.user_matrix_plan(
@@ -112,6 +111,9 @@ def _handle_plan_or_run(args: argparse.Namespace, app: Application) -> bool:
                 args.evaluation_config,
                 smoke=args.smoke,
             )
+        if args.check_inputs:
+            for child in plan.get("plans", [plan]):
+                check_plan_inputs(app.registry, child)
         if args.output:
             atomic_json(args.output, plan)
         dump(plan)
@@ -120,7 +122,9 @@ def _handle_plan_or_run(args: argparse.Namespace, app: Application) -> bool:
     if args.cmd == "run":
         if args.run:
             if args.smoke:
-                raise ConfigError("--smoke 不能修改已有 RunSpec；请从 System/Evaluation 配置重新生成计划")
+                raise ConfigError(
+                    "--smoke 不能修改已有 RunSpec；请从 System/Evaluation 配置重新生成计划"
+                )
             plan = app.plan(args.run)
             orchestrator = app.orchestrator(
                 results_root=args.results_root,
@@ -154,6 +158,10 @@ def _handle_plan_or_run(args: argparse.Namespace, app: Application) -> bool:
     if args.cmd == "run-plan":
         raw = json_loads_strict(Path(args.plan).read_text(encoding="utf-8"))
         if isinstance(raw, dict) and "matrix_id" in raw:
+            if args.parallel:
+                raise ConfigError(
+                    "--parallel requires a saved single-run ExecutionPlan"
+                )
             plan = app.load_matrix_plan(args.plan)
             executor = _matrix_executor(app, args, plan)
             path, summary = executor.execute(
@@ -169,7 +177,7 @@ def _handle_plan_or_run(args: argparse.Namespace, app: Application) -> bool:
             results_root=args.results_root,
             cache_root=args.cache_root,
         )
-        run_dir = orchestrator.execute(plan)
+        run_dir = orchestrator.execute(plan, parallel=args.parallel)
         if args.render_summary:
             dump(
                 {

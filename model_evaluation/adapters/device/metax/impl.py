@@ -6,12 +6,12 @@ import subprocess
 
 from model_evaluation.sdk.runtime import AdapterError
 
-
 _DEVICE_LINE = re.compile(
     r"^GPU#(?P<id>\d+)\s+(?P<model>\S+)\s+(?P<pci>\S+)\s+"
     r"(?P<status>.*?)\s+\(UUID:\s*(?P<uuid>[^)]+)\)\s*$"
 )
 _MEMORY_TOTAL = re.compile(r"^\s*vis_vram total\s*:\s*(\d+)\s+KB\s*$", re.MULTILINE)
+
 
 def _run(argv: list[str], timeout: float) -> subprocess.CompletedProcess[str]:
     try:

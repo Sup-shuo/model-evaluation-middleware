@@ -9,8 +9,6 @@ reload, and a short text-only logits comparison have passed.
 
 from __future__ import annotations
 
-from component_retention import component_retention
-
 import argparse
 import builtins
 import gc
@@ -24,6 +22,8 @@ import sys
 import time
 from pathlib import Path
 from typing import Any
+
+from component_retention import component_retention
 
 # CPU-only conversion must not load an optional accelerator extension merely
 # because it is installed in the controller environment.
@@ -64,7 +64,6 @@ from transformers.models.qwen3_vl.modeling_qwen3_vl import (
     Qwen3VLTextModel,
     Qwen3VLTextRotaryEmbedding,
 )
-
 
 TEXT_PREFIX = "model.language_model."
 TOKENIZER_ASSETS = {
@@ -121,11 +120,17 @@ def read_tensor(locations: dict[str, Path], key: str) -> torch.Tensor:
         return handle.get_tensor(key)
 
 
-def text_config_from_vl(source_config: dict[str, Any]) -> tuple[Qwen3VLTextConfig, Qwen3Config]:
+def text_config_from_vl(
+    source_config: dict[str, Any],
+) -> tuple[Qwen3VLTextConfig, Qwen3Config]:
     if source_config.get("model_type") != "qwen3_vl":
-        raise RuntimeError(f"expected qwen3_vl, got {source_config.get('model_type')!r}")
+        raise RuntimeError(
+            f"expected qwen3_vl, got {source_config.get('model_type')!r}"
+        )
     if source_config.get("architectures") != ["Qwen3VLForConditionalGeneration"]:
-        raise RuntimeError(f"unsupported source architecture: {source_config.get('architectures')!r}")
+        raise RuntimeError(
+            f"unsupported source architecture: {source_config.get('architectures')!r}"
+        )
     if source_config.get("quantization_config") is not None:
         raise RuntimeError("source must already be a dense checkpoint")
     raw = source_config.get("text_config")
@@ -136,7 +141,9 @@ def text_config_from_vl(source_config: dict[str, Any]) -> tuple[Qwen3VLTextConfi
     vl_parameters = inspect.signature(Qwen3VLTextConfig.__init__).parameters
     if "rope_parameters" not in vl_parameters and "rope_scaling" in vl_parameters:
         modern_rope = dict(vl_raw.pop("rope_parameters", {}) or {})
-        vl_raw["rope_theta"] = modern_rope.pop("rope_theta", vl_raw.get("rope_theta", 5000000.0))
+        vl_raw["rope_theta"] = modern_rope.pop(
+            "rope_theta", vl_raw.get("rope_theta", 5000000.0)
+        )
         modern_rope.setdefault("rope_type", "default")
         vl_raw["rope_scaling"] = modern_rope or None
     vl_config = Qwen3VLTextConfig(**vl_raw)
@@ -165,7 +172,9 @@ def text_config_from_vl(source_config: dict[str, Any]) -> tuple[Qwen3VLTextConfi
 def target_mapping(target_keys: set[str], source_keys: set[str]) -> dict[str, str]:
     mapping: dict[str, str] = {}
     for key in target_keys:
-        source_key = key if key == "lm_head.weight" else TEXT_PREFIX + key.removeprefix("model.")
+        source_key = (
+            key if key == "lm_head.weight" else TEXT_PREFIX + key.removeprefix("model.")
+        )
         if source_key not in source_keys:
             raise RuntimeError(f"source tensor missing for {key}: {source_key}")
         mapping[key] = source_key
@@ -194,14 +203,18 @@ def validate_saved_index(root: Path, expected_keys: set[str]) -> dict[str, Path]
     if set(locations) != expected_keys or set(weight_map) != expected_keys:
         raise RuntimeError(
             "derived key mismatch: "
-            f"stored_missing={len(expected_keys-set(locations))} "
-            f"stored_extra={len(set(locations)-expected_keys)} "
-            f"index_missing={len(expected_keys-set(weight_map))} "
-            f"index_extra={len(set(weight_map)-expected_keys)}"
+            f"stored_missing={len(expected_keys - set(locations))} "
+            f"stored_extra={len(set(locations) - expected_keys)} "
+            f"index_missing={len(expected_keys - set(weight_map))} "
+            f"index_extra={len(set(weight_map) - expected_keys)}"
         )
-    wrong = {key for key, shard in locations.items() if weight_map.get(key) != shard.name}
+    wrong = {
+        key for key, shard in locations.items() if weight_map.get(key) != shard.name
+    }
     if wrong:
-        raise RuntimeError(f"derived index points to wrong shards: {sorted(wrong)[:20]}")
+        raise RuntimeError(
+            f"derived index points to wrong shards: {sorted(wrong)[:20]}"
+        )
     return locations
 
 
@@ -253,9 +266,13 @@ def compare_text_logits(
     target.float().eval()
     lm_head = lm_head.float()
     # Ordinary text IDs only: no image/video placeholder is present.
-    token_ids = torch.tensor([[151643, 9707, 11, 498, 525, 264, 1121]], dtype=torch.long)
+    token_ids = torch.tensor(
+        [[151643, 9707, 11, 498, 525, 264, 1121]], dtype=torch.long
+    )
     with torch.inference_mode():
-        reference_hidden = vl_text(input_ids=token_ids, use_cache=False).last_hidden_state
+        reference_hidden = vl_text(
+            input_ids=token_ids, use_cache=False
+        ).last_hidden_state
         reference_logits = F.linear(reference_hidden, lm_head)
         target_logits = target(input_ids=token_ids, use_cache=False).logits
     if not bool(torch.isfinite(reference_logits).all()) or not bool(
@@ -264,8 +281,18 @@ def compare_text_logits(
         raise RuntimeError("FP32 text-only logits are non-finite")
     max_abs = float((reference_logits.float() - target_logits.float()).abs().max())
     if not torch.equal(reference_logits, target_logits):
-        raise RuntimeError(f"text-only logits differ after extraction: max_abs={max_abs}")
-    del source_text_state, vl_text, lm_head, target, reference_hidden, reference_logits, target_logits
+        raise RuntimeError(
+            f"text-only logits differ after extraction: max_abs={max_abs}"
+        )
+    del (
+        source_text_state,
+        vl_text,
+        lm_head,
+        target,
+        reference_hidden,
+        reference_logits,
+        target_logits,
+    )
     gc.collect()
     return max_abs
 
@@ -310,7 +337,9 @@ def main() -> int:
 
         with torch.device("meta"):
             target_meta = Qwen3ForCausalLM(target_config)
-        target_shapes = {key: tuple(value.shape) for key, value in target_meta.state_dict().items()}
+        target_shapes = {
+            key: tuple(value.shape) for key, value in target_meta.state_dict().items()
+        }
         mapping = target_mapping(set(target_shapes), set(source_locations))
         parameter_count = sum(math.prod(shape) for shape in target_shapes.values())
         del target_meta
@@ -330,7 +359,9 @@ def main() -> int:
                     raise RuntimeError(
                         f"shape mismatch for {key}: {tuple(value.shape)} != {target_shapes[key]}"
                     )
-                if value.dtype != torch.bfloat16 or not bool(torch.isfinite(value).all()):
+                if value.dtype != torch.bfloat16 or not bool(
+                    torch.isfinite(value).all()
+                ):
                     raise RuntimeError(f"invalid BF16 source tensor: {mapping[key]}")
                 state[key] = value
                 if position % 100 == 0:
@@ -373,7 +404,9 @@ def main() -> int:
             extracted = read_tensor(output_locations, key)
             if not torch.equal(original, extracted):
                 delta = float((original.float() - extracted.float()).abs().max())
-                raise RuntimeError(f"tensor changed during extraction: {key}, max_abs={delta}")
+                raise RuntimeError(
+                    f"tensor changed during extraction: {key}, max_abs={delta}"
+                )
             if position % 100 == 0:
                 log("equality_progress", checked=position, total=len(mapping))
         log("full_tensor_equality_ok", checked=len(mapping))
@@ -394,7 +427,9 @@ def main() -> int:
                 "source_path_at_conversion": str(source),
                 "source_format": "Qwen3-VL dense BF16 safetensors",
                 "derived_format": "Qwen3 text-only dense BF16 safetensors",
-                "component_retention": component_retention(source_locations, output_locations),
+                "component_retention": component_retention(
+                    source_locations, output_locations
+                ),
                 "method": (
                     "exact model.language_model -> model key projection; visual tower omitted; "
                     "Qwen3-VL text MRoPE reduced to ordinary Qwen3 RoPE for equal text positions; "

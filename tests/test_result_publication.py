@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import json
+import sys
 import tempfile
 import unittest
-import sys
 from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
@@ -53,20 +53,39 @@ class ResultPublicationTests(unittest.TestCase):
 
     def test_publish_result_keeps_full_metrics_raw_and_optional_samples(self):
         with tempfile.TemporaryDirectory() as td:
-            run = Path(td) / "run"; raw_root = run / ".run" / "framework_output"
+            run = Path(td) / "run"
+            raw_root = run / ".run" / "framework_output"
             raw_root.mkdir(parents=True)
-            raw = raw_root / "result.json"; raw.write_text('{"results":{"task":{}}}\n', encoding="utf-8")
-            sample = raw_root / "task.jsonl"; sample.write_text('{"doc_id":1}\n', encoding="utf-8")
+            raw = raw_root / "result.json"
+            raw.write_text('{"results":{"task":{}}}\n', encoding="utf-8")
+            sample = raw_root / "task.jsonl"
+            sample.write_text('{"doc_id":1}\n', encoding="utf-8")
             result = {
-                "schema_version": "1.0", "run_id": "run", "model": "m", "benchmark": "bbh",
-                "framework": "lm_eval", "metrics": {"accuracy": {"value": 0.5}},
+                "schema_version": "1.0",
+                "run_id": "run",
+                "model": "m",
+                "benchmark": "bbh",
+                "framework": "lm_eval",
+                "metrics": {"accuracy": {"value": 0.5}},
                 "raw_result": {"path": str(raw), "media_type": "application/json"},
                 "breakdowns": {
-                    "summary": {"id": "bbh", "kind": "group", "metric_namespace": "canonical", "metrics": {"accuracy": {"value": 0.5}}},
+                    "summary": {
+                        "id": "bbh",
+                        "kind": "group",
+                        "metric_namespace": "canonical",
+                        "metrics": {"accuracy": {"value": 0.5}},
+                    },
                     "groups": {"bbh": {"metrics": {"acc_norm,none": {"value": 0.5}}}},
-                    "tasks": {"task": {"metrics": {"acc_norm,none": {"value": 1.0}}, "sample_count": {"effective": 1}}},
+                    "tasks": {
+                        "task": {
+                            "metrics": {"acc_norm,none": {"value": 1.0}},
+                            "sample_count": {"effective": 1},
+                        }
+                    },
                 },
-                "sample_artifacts": [{"path": str(sample), "media_type": "application/x-ndjson"}],
+                "sample_artifacts": [
+                    {"path": str(sample), "media_type": "application/x-ndjson"}
+                ],
             }
             performance = {
                 "schema_version": "1.0",
@@ -100,9 +119,13 @@ class ResultPublicationTests(unittest.TestCase):
             self.assertEqual(metrics["framework"], "lm_eval")
             self.assertEqual(saved["raw_result"]["path"], "raw/framework_result.json")
             self.assertNotIn("sha256", saved["raw_result"])
-            self.assertEqual(published["sample_artifacts"][0]["path"], "samples/task.jsonl")
+            self.assertEqual(
+                published["sample_artifacts"][0]["path"], "samples/task.jsonl"
+            )
             self.assertTrue((run / "raw" / "framework_result.json").is_file())
-            self.assertEqual((run / "raw" / "framework_result.json").read_bytes(), raw.read_bytes())
+            self.assertEqual(
+                (run / "raw" / "framework_result.json").read_bytes(), raw.read_bytes()
+            )
             self.assertTrue((run / "samples" / "task.jsonl").is_file())
             saved_performance = json.loads((run / "performance.json").read_text())
             self.assertEqual(saved_performance["token_usage"]["total_tokens"], 100)

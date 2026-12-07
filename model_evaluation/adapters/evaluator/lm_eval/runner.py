@@ -10,7 +10,6 @@ import tempfile
 import time
 from pathlib import Path
 
-
 PLACEHOLDER = "__MODEL_EVAL_PROXY_COMPLETIONS__"
 
 

@@ -5,7 +5,6 @@ from typing import Any
 from model_evaluation.sdk.http import normalize_http_base_url, request_json
 from model_evaluation.sdk.runtime import AdapterError
 
-
 _SERVICE_CAPABILITIES = {
     "generation": "service.generation",
     "chat": "service.chat",
@@ -101,9 +100,7 @@ def probe_native_service(
         public: bool(reported.get(driver_key, False))
         for driver_key, public in _SERVICE_CAPABILITIES.items()
     }
-    protocols: dict[str, dict[str, str]] = {
-        "openai_models": {"url": base + "/models"}
-    }
+    protocols: dict[str, dict[str, str]] = {"openai_models": {"url": base + "/models"}}
     if capabilities["service.generation"]:
         protocols["openai_completion"] = {"url": base + "/completions"}
     if capabilities["service.chat"]:

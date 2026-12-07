@@ -69,8 +69,7 @@ def _render_completion(payload: dict) -> str:
         lines.append(f"  SVG: {report['svg']}")
     for warning in payload["projection_warnings"]:
         lines.append(
-            f"  WARNING [{warning['code']}]: {warning['run_dir']}: "
-            f"{warning['message']}"
+            f"  WARNING [{warning['code']}]: {warning['run_dir']}: {warning['message']}"
         )
     successful = [
         row.get("run_dir")
@@ -102,17 +101,19 @@ def run_automatic_evaluation(
     )
     if not check["ok"]:
         if output_format == "json":
-            print(json.dumps(
-                {
-                    "ok": False,
-                    "mode": "automatic-evaluation",
-                    "stage": "preflight",
-                    "check": check,
-                },
-                ensure_ascii=False,
-                indent=2,
-                sort_keys=True,
-            ))
+            print(
+                json.dumps(
+                    {
+                        "ok": False,
+                        "mode": "automatic-evaluation",
+                        "stage": "preflight",
+                        "check": check,
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                    sort_keys=True,
+                )
+            )
         else:
             print(render_check(check), end="")
             print(render_explanation(check), end="")

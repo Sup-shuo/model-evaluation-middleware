@@ -14,9 +14,10 @@ def _key(value: str) -> str:
 
 
 class FileLease:
-    def __init__(self, path: Path, *, exclusive: bool = True):
+    def __init__(self, path: Path, *, exclusive: bool = True, wait: bool = False):
         self.path = path
         self.exclusive = exclusive
+        self.wait = wait
         self.handle = None
 
     def acquire(self):
@@ -24,18 +25,28 @@ class FileLease:
         self.handle = self.path.open("a+")
         op = fcntl.LOCK_EX if self.exclusive else fcntl.LOCK_SH
         try:
-            fcntl.flock(self.handle.fileno(), op | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
-            self.handle.close(); self.handle = None
-            raise ResourceError(f"resource is already claimed: {self.path.name}") from exc
+            fcntl.flock(self.handle.fileno(), op if self.wait else op | fcntl.LOCK_NB)
+        except BaseException as exc:
+            self.handle.close()
+            self.handle = None
+            if isinstance(exc, BlockingIOError):
+                raise ResourceError(
+                    f"resource is already claimed: {self.path.name}"
+                ) from exc
+            raise
 
     def release(self):
         if self.handle:
             fcntl.flock(self.handle.fileno(), fcntl.LOCK_UN)
-            self.handle.close(); self.handle = None
+            self.handle.close()
+            self.handle = None
 
-    def __enter__(self): self.acquire(); return self
-    def __exit__(self, *_): self.release()
+    def __enter__(self):
+        self.acquire()
+        return self
+
+    def __exit__(self, *_):
+        self.release()
 
 
 class ResourceManager:
@@ -44,8 +55,12 @@ class ResourceManager:
         self.locks_root = self.runtime_root / "claims"
 
     def _lease_for(self, claim: dict) -> FileLease:
-        kind = str(claim["kind"]); ident = str(claim["id"])
-        return FileLease(self.locks_root / kind / f"{_key(ident)}.lock", exclusive=bool(claim.get("exclusive", True)))
+        kind = str(claim["kind"])
+        ident = str(claim["id"])
+        return FileLease(
+            self.locks_root / kind / f"{_key(ident)}.lock",
+            exclusive=bool(claim.get("exclusive", True)),
+        )
 
     @staticmethod
     def check_port(host: str, port: int) -> None:
@@ -63,7 +78,7 @@ class ResourceManager:
                 raise ResourceError(f"port unavailable: {host}:{port}") from exc
 
     @contextmanager
-    def acquire(self, claims: list[dict]):
+    def acquire(self, claims: list[dict], *, check_ports: bool = True):
         """Acquire all framework-visible resource claims in deterministic order.
 
         Port claims use a framework lock plus an OS availability check.  The
@@ -75,13 +90,21 @@ class ResourceManager:
         with ExitStack() as stack:
             for claim in ordered:
                 stack.enter_context(self._lease_for(claim))
-                if claim["kind"] == "port":
-                    self.check_port(str(claim.get("host") or "127.0.0.1"), int(claim["id"]))
+            if check_ports:
+                self.check_claim_ports(ordered)
             yield
 
+    def check_claim_ports(self, claims: list[dict]) -> None:
+        for claim in claims:
+            if claim["kind"] == "port":
+                self.check_port(str(claim.get("host") or "127.0.0.1"), int(claim["id"]))
+
     @contextmanager
-    def run_lock(self):
-        # Backward-compatible convenience; new Orchestrator uses acquire(plan.resources).
-        claim = {"kind": "run_lock", "id": "global-orchestrator", "exclusive": True}
+    def run_lock(self, *, exclusive: bool = True):
+        claim = {
+            "kind": "run_lock",
+            "id": "global-orchestrator",
+            "exclusive": exclusive,
+        }
         with self.acquire([claim]):
             yield

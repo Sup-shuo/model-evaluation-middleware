@@ -8,6 +8,8 @@ from typing import Any
 
 from model_evaluation.core.config.adapter_config import (
     adapter_user_config as _adapter_user_config,
+)
+from model_evaluation.core.config.adapter_config import (
     validate_adapter_user_parameters as _validate_adapter_user_parameters,
 )
 from model_evaluation.core.config.documents import load_yaml_document
@@ -51,7 +53,9 @@ def _project_path(value: object, label: str, project_root: str | Path) -> str:
     return str(resolved)
 
 
-def _selected_profile(system: dict[str, Any], evaluation: dict[str, Any], kind: str) -> tuple[str, dict[str, Any]]:
+def _selected_profile(
+    system: dict[str, Any], evaluation: dict[str, Any], kind: str
+) -> tuple[str, dict[str, Any]]:
     profiles = system["profiles"]
     table = profiles.get(kind) or {}
     if not table:
@@ -79,7 +83,14 @@ def _selected_profile(system: dict[str, Any], evaluation: dict[str, Any], kind: 
     return selected, copy.deepcopy(table[selected])
 
 
-def _merge_ergonomic_parameter(params: dict[str, Any], key: str, value: object, *, label: str, absolute: bool = False) -> None:
+def _merge_ergonomic_parameter(
+    params: dict[str, Any],
+    key: str,
+    value: object,
+    *,
+    label: str,
+    absolute: bool = False,
+) -> None:
     if value is None:
         return
     normalized = _absolute(str(value), label) if absolute else copy.deepcopy(value)
@@ -88,7 +99,9 @@ def _merge_ergonomic_parameter(params: dict[str, Any], key: str, value: object, 
     params[key] = normalized
 
 
-def _environment(app, value: object, *, system: dict[str, Any], label: str) -> tuple[dict[str, str], dict[str, Any]]:
+def _environment(
+    app, value: object, *, system: dict[str, Any], label: str
+) -> tuple[dict[str, str], dict[str, Any]]:
     """Normalize an EnvironmentProvider or a named system environment profile.
 
     A string first resolves against ``system.profiles.environment``.  If no
@@ -97,7 +110,7 @@ def _environment(app, value: object, *, system: dict[str, Any], label: str) -> t
     configs working while allowing reusable isolated environments such as
     ``backend-py312`` or ``evaluator-py311``.
     """
-    env_profiles = ((system.get("profiles") or {}).get("environment") or {})
+    env_profiles = (system.get("profiles") or {}).get("environment") or {}
     resolved_value = copy.deepcopy(value)
     if isinstance(value, str) and value in env_profiles:
         resolved_value = copy.deepcopy(env_profiles[value])
@@ -105,7 +118,9 @@ def _environment(app, value: object, *, system: dict[str, Any], label: str) -> t
 
     explicit_profile = False
     if resolved_value is None:
-        raise ConfigError(f"{label} 必须显式选择 EnvironmentProvider 或命名 Environment profile")
+        raise ConfigError(
+            f"{label} 必须显式选择 EnvironmentProvider 或命名 Environment profile"
+        )
     elif isinstance(resolved_value, str):
         provider = resolved_value.strip()
         if not provider:
@@ -117,9 +132,16 @@ def _environment(app, value: object, *, system: dict[str, Any], label: str) -> t
         provider = str(resolved_value.get("type") or "").strip()
         if not provider:
             raise ConfigError(f"{label}.type 不能为空")
-        if resolved_value.get("profile") is not None and resolved_value.get("name") is not None:
+        if (
+            resolved_value.get("profile") is not None
+            and resolved_value.get("name") is not None
+        ):
             raise ConfigError(f"{label} 不能同时配置 profile 和 name；请只保留 profile")
-        raw_profile = resolved_value.get("profile") if resolved_value.get("profile") is not None else resolved_value.get("name")
+        raw_profile = (
+            resolved_value.get("profile")
+            if resolved_value.get("profile") is not None
+            else resolved_value.get("name")
+        )
         explicit_profile = raw_profile is not None
         profile = str(raw_profile).strip() if explicit_profile else provider
         if not profile:
@@ -127,18 +149,32 @@ def _environment(app, value: object, *, system: dict[str, Any], label: str) -> t
         params = copy.deepcopy(resolved_value.get("parameters") or {})
         if not isinstance(params, dict):
             raise ConfigError(f"{label}.parameters 必须是 object")
-        _merge_ergonomic_parameter(params, "executable", resolved_value.get("executable"), label=f"{label}.executable", absolute=True)
+        _merge_ergonomic_parameter(
+            params,
+            "executable",
+            resolved_value.get("executable"),
+            label=f"{label}.executable",
+            absolute=True,
+        )
     else:
-        raise ConfigError(f"{label} 必须是命名 Environment profile、EnvironmentProvider 名称或 object")
+        raise ConfigError(
+            f"{label} 必须是命名 Environment profile、EnvironmentProvider 名称或 object"
+        )
 
-    client = _validate_adapter_user_parameters(app, "environment", provider, params, f"{label}.parameters")
+    client = _validate_adapter_user_parameters(
+        app, "environment", provider, params, f"{label}.parameters"
+    )
     user_cfg = _adapter_user_config(client)
     if bool(user_cfg.get("profile_required")) and not explicit_profile:
-        raise ConfigError(f"{label} 选择的 environment adapter {provider!r} 要求显式 profile/name")
+        raise ConfigError(
+            f"{label} 选择的 environment adapter {provider!r} 要求显式 profile/name"
+        )
     return {"provider": provider, "profile": profile}, params
 
 
-def _environment_selection(app, value: object, *, system: dict[str, Any], label: str) -> dict[str, Any]:
+def _environment_selection(
+    app, value: object, *, system: dict[str, Any], label: str
+) -> dict[str, Any]:
     env, params = _environment(app, value, system=system, label=label)
     out: dict[str, Any] = copy.deepcopy(env)
     if params:
@@ -159,7 +195,9 @@ def _backend_mode(backend: dict[str, Any], client) -> str:
     return str(value)
 
 
-def _runtime_families(backend: dict[str, Any], *, mode: str, backend_profile_id: str) -> list[str] | None:
+def _runtime_families(
+    backend: dict[str, Any], *, mode: str, backend_profile_id: str
+) -> list[str] | None:
     """Resolve only explicit Core-owned runtime compatibility; never infer from inventory."""
     if mode != "managed":
         return None
@@ -175,15 +213,20 @@ def _runtime_families(backend: dict[str, Any], *, mode: str, backend_profile_id:
     return [str(x) for x in families]
 
 
-def _validate_runtime_compatibility(runtime_type: str, families: list[str] | None, *, backend_profile_id: str) -> None:
+def _validate_runtime_compatibility(
+    runtime_type: str, families: list[str] | None, *, backend_profile_id: str
+) -> None:
     if families is not None and runtime_type not in families:
         raise ConfigError(
             f"Profile compatibility 失败：backend {backend_profile_id!r} 允许 compatibility.runtime_families={families}，"
             f"但所选 hardware runtime 是 {runtime_type!r}"
         )
 
+
 def _backend_default_parameters(client) -> dict[str, Any]:
     value = _adapter_user_config(client).get("default_parameters") or {}
     if not isinstance(value, dict):
-        raise ConfigError(f"backend adapter {client.identity.name!r} user_config.default_parameters 必须是 object")
+        raise ConfigError(
+            f"backend adapter {client.identity.name!r} user_config.default_parameters 必须是 object"
+        )
     return copy.deepcopy(value)

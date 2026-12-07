@@ -8,13 +8,10 @@ only then atomically renamed to the requested final directory.
 
 from __future__ import annotations
 
-from component_retention import component_retention
-
 import argparse
 import copy
 import gc
 import json
-import math
 import os
 import shutil
 import sys
@@ -24,6 +21,7 @@ from typing import Any
 
 import torch
 from accelerate import init_empty_weights
+from component_retention import component_retention
 from serialization_validation import build_tensor_index, validate_serialized_state
 from transformers import (
     AutoConfig,
@@ -31,7 +29,6 @@ from transformers import (
     Qwen3_5MoeForConditionalGeneration,
 )
 from transformers.utils.quantization_config import CompressedTensorsConfig
-
 
 ARCHITECTURE_CLASSES = {
     "Qwen3_5ForConditionalGeneration": Qwen3_5ForConditionalGeneration,
@@ -111,12 +108,12 @@ def validate_source_config(config: dict[str, Any]) -> tuple[str, dict[str, Any]]
     if not isinstance(groups, dict) or not groups:
         raise RuntimeError("mixed-precision source has no config_groups")
     formats = {
-        group.get("format")
-        for group in groups.values()
-        if isinstance(group, dict)
+        group.get("format") for group in groups.values() if isinstance(group, dict)
     }
     if "nvfp4-pack-quantized" not in formats:
-        raise RuntimeError(f"mixed source has no NVFP4 group: {sorted(map(str, formats))}")
+        raise RuntimeError(
+            f"mixed source has no NVFP4 group: {sorted(map(str, formats))}"
+        )
     return architectures[0], quantization
 
 
@@ -171,7 +168,9 @@ def main() -> int:
     if not source.is_dir():
         raise RuntimeError(f"source is not a directory: {source}")
     if temporary.exists() or final.exists():
-        raise RuntimeError(f"temporary/final target already exists: {temporary} / {final}")
+        raise RuntimeError(
+            f"temporary/final target already exists: {temporary} / {final}"
+        )
     if temporary.parent != final.parent:
         raise RuntimeError("temporary and final must share a parent for atomic rename")
     if not final.parent.is_dir():
@@ -195,7 +194,9 @@ def main() -> int:
             key: torch.bfloat16 if value.is_floating_point() else value.dtype
             for key, value in target_state.items()
         }
-        target_parameters = sum(parameter.numel() for parameter in target_model.parameters())
+        target_parameters = sum(
+            parameter.numel() for parameter in target_model.parameters()
+        )
         del target_state, target_model
         gc.collect()
         log(
@@ -224,16 +225,14 @@ def main() -> int:
             )
             torch.set_num_threads(conversion_threads)
             try:
-                filtered_state, dropped_auxiliary_keys = (
-                    build_qwen35_moe_dense_state(
-                        source=source,
-                        raw_quantization=raw_quantization,
-                        target_shapes=target_shapes,
-                        target_dtypes=target_dtypes,
-                        auxiliary_suffixes=AUXILIARY_SUFFIXES,
-                        auxiliary_prefixes=AUXILIARY_PREFIXES,
-                        log=log,
-                    )
+                filtered_state, dropped_auxiliary_keys = build_qwen35_moe_dense_state(
+                    source=source,
+                    raw_quantization=raw_quantization,
+                    target_shapes=target_shapes,
+                    target_dtypes=target_dtypes,
+                    auxiliary_suffixes=AUXILIARY_SUFFIXES,
+                    auxiliary_prefixes=AUXILIARY_PREFIXES,
+                    log=log,
                 )
             finally:
                 torch.set_num_threads(previous_threads)
@@ -303,12 +302,8 @@ def main() -> int:
                         f"decompressed dtype mismatch for {key}: "
                         f"{value.dtype} != {expected_dtype}"
                     )
-                if value.is_floating_point() and not bool(
-                    torch.isfinite(value).all()
-                ):
-                    raise RuntimeError(
-                        f"decompressed tensor is non-finite: {key}"
-                    )
+                if value.is_floating_point() and not bool(torch.isfinite(value).all()):
+                    raise RuntimeError(f"decompressed tensor is non-finite: {key}")
                 filtered_state[key] = value
             extras = sorted(set(loaded_state) - set(target_shapes))
             invalid_extras = [
@@ -333,7 +328,9 @@ def main() -> int:
         copy_non_weight_assets(source, temporary)
         with init_empty_weights():
             clean_model = model_class(clean_target_config)
-        assignment = clean_model.load_state_dict(filtered_state, strict=True, assign=True)
+        assignment = clean_model.load_state_dict(
+            filtered_state, strict=True, assign=True
+        )
         if assignment.missing_keys or assignment.unexpected_keys:
             raise RuntimeError(
                 f"clean assignment failed: missing={assignment.missing_keys[:20]} "
@@ -384,9 +381,13 @@ def main() -> int:
         validate_loading_info("clean reload", reload_info)
         if getattr(reloaded.config, "quantization_config", None) is not None:
             raise RuntimeError("clean reload retained quantization metadata")
-        if any(parameter.dtype != torch.bfloat16 for parameter in reloaded.parameters()):
+        if any(
+            parameter.dtype != torch.bfloat16 for parameter in reloaded.parameters()
+        ):
             raise RuntimeError("clean reload contains non-BF16 parameters")
-        reloaded_parameters = sum(parameter.numel() for parameter in reloaded.parameters())
+        reloaded_parameters = sum(
+            parameter.numel() for parameter in reloaded.parameters()
+        )
         if reloaded_parameters != target_parameters:
             raise RuntimeError(
                 f"parameter count mismatch: {reloaded_parameters} != {target_parameters}"
@@ -401,7 +402,9 @@ def main() -> int:
             "source_path_at_conversion": str(source),
             "source_format": "compressed-tensors mixed-precision NVFP4/FP8",
             "derived_format": "dense BF16 safetensors",
-            "component_retention": component_retention(build_tensor_index(source)[0], build_tensor_index(temporary)[0]),
+            "component_retention": component_retention(
+                build_tensor_index(source)[0], build_tensor_index(temporary)[0]
+            ),
             "architecture": architecture,
             "transformers": __import__("transformers").__version__,
             "compressed_tensors": __import__("compressed_tensors").__version__,

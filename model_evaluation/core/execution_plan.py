@@ -5,7 +5,6 @@ from typing import Any
 from model_evaluation.core.errors import ConfigError
 from model_evaluation.core.identifiers import stable_id
 
-
 EXECUTION_STAGES = (
     "PLATFORM_READY",
     "DATA_READY",
@@ -68,9 +67,7 @@ def validate_execution_plan(plan: dict[str, Any], schemas) -> None:
             "execution plan management_mode disagrees with DeploymentProfile"
         )
 
-    actual_adapters = [
-        (str(row["kind"]), str(row["name"])) for row in plan["adapters"]
-    ]
+    actual_adapters = [(str(row["kind"]), str(row["name"])) for row in plan["adapters"]]
     if len(actual_adapters) != len(set(actual_adapters)):
         raise ConfigError("execution plan contains duplicate Adapter identities")
     expected_adapters = _adapter_identities(resolved)

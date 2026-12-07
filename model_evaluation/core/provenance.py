@@ -4,7 +4,6 @@ from typing import Any
 
 from model_evaluation.core.errors import ConfigError
 
-
 _MOVING_REVISIONS = {
     "main",
     "master",

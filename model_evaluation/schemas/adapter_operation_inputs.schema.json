@@ -160,6 +160,16 @@
       ],
       "type": "object"
     },
+    "backend_check_inputs": {
+      "additionalProperties": false,
+      "properties": {
+        "deployment": {"$ref": "deployment_profile.schema.json"},
+        "input_modality": {"type": "string"},
+        "model": {"$ref": "model_spec.schema.json"}
+      },
+      "required": ["model", "deployment"],
+      "type": "object"
+    },
     "backend_requirements": {
       "additionalProperties": false,
       "properties": {
@@ -432,6 +442,9 @@
     "evaluator_normalize": {
       "additionalProperties": false,
       "properties": {
+        "service": {
+          "$ref": "service_descriptor.schema.json"
+        },
         "raw_result_root": {
           "type": "string"
         },

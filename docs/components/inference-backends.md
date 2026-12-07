@@ -60,6 +60,13 @@ Machine capacity and service settings belong to System. Stable checkpoint
 loading requirements such as `dtype`, `max_model_len`, or
 `trust_remote_code` belong under the selected namespace in Model.
 
+Managed vLLM supports `tensor_parallel_size` (TP) and `data_parallel_size`
+(DP, default 1). With DP enabled, set TP explicitly and assign at least
+`TP × DP` devices to that model. The Adapter checks the device requirement and
+passes the sizes to `vllm serve`; set DP through `data_parallel_size`, not
+`extra_args`. Use a vLLM build that supports DP on the selected Runtime.
+See [per-model device counts and parallelism](../configuration/evaluation.md#device-pool-and-per-model-count).
+
 ## Python-native model execution
 
 Use `vllm` when the installed engine supports the checkpoint. Use

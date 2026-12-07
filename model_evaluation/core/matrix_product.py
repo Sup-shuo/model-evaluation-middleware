@@ -13,9 +13,7 @@ class MatrixProductMixin:
     def _load_finished_product(self, run_dir: Path) -> dict:
         report = inspect_run_product(run_dir, self.app.schemas)
         if report["outcome"] != "success":
-            raise ValueError(
-                f"terminal outcome is not success: {report['outcome']!r}"
-            )
+            raise ValueError(f"terminal outcome is not success: {report['outcome']!r}")
         return load_json_strict((run_dir / "result.json").read_text(encoding="utf-8"))
 
     def _load_finished_legacy_run(
@@ -25,9 +23,7 @@ class MatrixProductMixin:
         terminal_path: Path,
     ) -> dict:
         terminal = load_json_strict(terminal_path.read_text(encoding="utf-8"))
-        outcome = str(
-            terminal.get("outcome") or terminal.get("status") or ""
-        ).lower()
+        outcome = str(terminal.get("outcome") or terminal.get("status") or "").lower()
         if outcome not in {"success", "succeeded"}:
             raise ValueError(f"terminal outcome is not success: {outcome!r}")
         result = load_json_strict(result_path.read_text(encoding="utf-8"))
@@ -50,22 +46,17 @@ class MatrixProductMixin:
                 require_dir=True,
             )
             if run_dir == self.results_root:
-                raise ValueError(
-                    f"run_dir must be a child of results root: {run_dir}"
-                )
+                raise ValueError(f"run_dir must be a child of results root: {run_dir}")
             # A batch consumes the complete public run product through the same
             # checker exposed to users. SHA manifests are deliberately not part
             # of that product or a prerequisite for comparing completed runs.
             recorded = rec.get("result_path") or rec.get("canonical_result_path")
             recorded_name = Path(str(recorded)).name if recorded else None
-            use_product = (
-                recorded_name == "result.json"
-                or (
-                    recorded_name != "canonical_result.json"
-                    and (
-                        (run_dir / "result.json").is_file()
-                        or (run_dir / "terminal.json").is_file()
-                    )
+            use_product = recorded_name == "result.json" or (
+                recorded_name != "canonical_result.json"
+                and (
+                    (run_dir / "result.json").is_file()
+                    or (run_dir / "terminal.json").is_file()
                 )
             )
             if use_product:
@@ -98,12 +89,12 @@ class MatrixProductMixin:
                     result_path,
                     terminal_path,
                 )
-            expected_framework = plan["resolved"]["specs"]["evaluation"][
-                "framework"
-            ]["adapter"]
-            model_spec = (
-                ((plan.get("resolved") or {}).get("specs") or {}).get("model") or {}
-            )
+            expected_framework = plan["resolved"]["specs"]["evaluation"]["framework"][
+                "adapter"
+            ]
+            model_spec = ((plan.get("resolved") or {}).get("specs") or {}).get(
+                "model"
+            ) or {}
             model_meta = model_spec.get("metadata") or {}
             expected_model = (
                 model_spec.get("experiment_id")
@@ -147,23 +138,37 @@ class MatrixProductMixin:
 
     @staticmethod
     def _public_run(row: dict) -> dict:
-        keys=(
-            'index','plan_id','model_id','model_label','model_ref','benchmark','platform','deployment','evaluation',
-            'status','attempts','started_at','finished_at','run_dir','result_path','warnings_count','cleanup_status','error',
+        keys = (
+            "index",
+            "plan_id",
+            "model_id",
+            "model_label",
+            "model_ref",
+            "benchmark",
+            "platform",
+            "deployment",
+            "evaluation",
+            "status",
+            "attempts",
+            "started_at",
+            "finished_at",
+            "run_dir",
+            "result_path",
+            "warnings_count",
+            "cleanup_status",
+            "error",
         )
         return {key: copy.deepcopy(row[key]) for key in keys if key in row}
 
     @staticmethod
     def _model_identity(plan: dict) -> tuple[str, str, str]:
-        model_spec = (
-            ((plan.get("resolved") or {}).get("specs") or {}).get("model") or {}
-        )
+        model_spec = ((plan.get("resolved") or {}).get("specs") or {}).get(
+            "model"
+        ) or {}
         metadata = model_spec.get("metadata") or {}
         fallback = plan["run_spec"]["model"]
         model_id = str(
-            model_spec.get("experiment_id")
-            or metadata.get("experiment_id")
-            or fallback
+            model_spec.get("experiment_id") or metadata.get("experiment_id") or fallback
         )
         model_label = str(
             model_spec.get("label")
@@ -254,9 +259,7 @@ class MatrixProductMixin:
             "matrix_id": matrix_plan["matrix_id"],
             "outcome": outcome,
             **counts,
-            "warnings": sum(
-                int(row.get("warnings_count", 0) or 0) for row in rows
-            ),
+            "warnings": sum(int(row.get("warnings_count", 0) or 0) for row in rows),
             "hard_stop": hard_stop,
             "continue_on_error": keep_going,
         }

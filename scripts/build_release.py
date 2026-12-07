@@ -12,7 +12,6 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-
 TOP_LEVEL_EXCLUDED = {
     "runtime",
     "results",
@@ -21,6 +20,7 @@ TOP_LEVEL_EXCLUDED = {
     "dist",
     ".git",
     ".pytest_cache",
+    ".ruff_cache",
 }
 # Operational tools are part of the source/release ZIP so an explicitly
 # requested model transformation can be repeated.  They are not imported by
@@ -153,9 +153,13 @@ def validate_tree(root: Path) -> None:
     runtime_root = package_root(root)
     check_version(root)
     reject_release_symlinks(root, label="release tree", ignore_excluded=True)
-    if any(path.name == "__pycache__" or path.suffix == ".pyc" for path in root.rglob("*")):
+    if any(
+        path.name == "__pycache__" or path.suffix == ".pyc" for path in root.rglob("*")
+    ):
         raise SystemExit("compiled Python cache found in release")
-    if any(contains_platform_metadata(path.relative_to(root)) for path in root.rglob("*")):
+    if any(
+        contains_platform_metadata(path.relative_to(root)) for path in root.rglob("*")
+    ):
         raise SystemExit("platform metadata found in release")
 
     bounded([sys.executable, "tests/static_contract_check.py"], root)
@@ -173,7 +177,16 @@ def validate_tree(root: Path) -> None:
             )
     if sys.platform.startswith("linux"):
         bounded(
-            [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_*.py"],
+            [
+                sys.executable,
+                "-m",
+                "unittest",
+                "discover",
+                "-s",
+                "tests",
+                "-p",
+                "test_*.py",
+            ],
             root,
             timeout=240.0,
         )
@@ -200,7 +213,9 @@ def validate_tree(root: Path) -> None:
     )
     bounded([sys.executable, "-c", smoke], root)
 
-    entries = list((runtime_root / "adapters").glob("*/*/adapter")) + [root / "eval-manager"]
+    entries = list((runtime_root / "adapters").glob("*/*/adapter")) + [
+        root / "eval-manager"
+    ]
     for entry in entries:
         if entry.is_file() and not os.access(entry, os.X_OK):
             raise SystemExit(f"executable mode missing: {entry.relative_to(root)}")
@@ -278,12 +293,16 @@ def check_installable_bundle(root: Path) -> None:
         ]
         for item in required:
             if not item.exists():
-                raise SystemExit(f"wheel runtime bundle missing: {item.relative_to(extracted)}")
+                raise SystemExit(
+                    f"wheel runtime bundle missing: {item.relative_to(extracted)}"
+                )
 
         env = {
             **os.environ,
             "PYTHONDONTWRITEBYTECODE": "1",
-            "PYTHONPATH": str(extracted) + os.pathsep + os.environ.get("PYTHONPATH", ""),
+            "PYTHONPATH": str(extracted)
+            + os.pathsep
+            + os.environ.get("PYTHONPATH", ""),
         }
         process = subprocess.run(
             [
@@ -318,7 +337,9 @@ def check_installable_bundle(root: Path) -> None:
         )
         scripts_dir = venv / ("Scripts" if os.name == "nt" else "bin")
         venv_python = scripts_dir / ("python.exe" if os.name == "nt" else "python")
-        console = scripts_dir / ("eval-manager.exe" if os.name == "nt" else "eval-manager")
+        console = scripts_dir / (
+            "eval-manager.exe" if os.name == "nt" else "eval-manager"
+        )
 
         # ``--system-site-packages`` points at the base interpreter, not at the
         # parent environment when the release gate itself runs inside a venv.
@@ -398,8 +419,13 @@ def check_installable_bundle(root: Path) -> None:
             timeout=20.0,
         )
         demo_payload = json.loads(demo_result.stdout)
-        if not demo_payload.get("ok") or demo_payload.get("report", {}).get("outcome") != "success":
-            raise SystemExit("pip-installed console script did not complete the Mock demo")
+        if (
+            not demo_payload.get("ok")
+            or demo_payload.get("report", {}).get("outcome") != "success"
+        ):
+            raise SystemExit(
+                "pip-installed console script did not complete the Mock demo"
+            )
         initialized = Path(temp_dir) / "initialized-project"
         bounded(
             [str(console), "init", str(initialized), "--hardware", "cpu"],

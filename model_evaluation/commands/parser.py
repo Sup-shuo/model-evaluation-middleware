@@ -172,6 +172,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     plan.add_argument("run", nargs="?")
     plan.add_argument("-o", "--output")
+    plan.add_argument(
+        "--check-inputs",
+        action="store_true",
+        help="Check effective backend parameters and read local checkpoint inputs before saving the plan",
+    )
     add_user_config_args(plan)
 
     evaluate = commands.add_parser(
@@ -199,6 +204,11 @@ def build_parser() -> argparse.ArgumentParser:
     run_plan.add_argument("plan")
     _add_resume_args(run_plan)
     _add_render_summary_arg(run_plan)
+    run_plan.add_argument(
+        "--parallel",
+        action="store_true",
+        help="Allow disjoint runs to overlap using shared host and exclusive resource leases",
+    )
 
     matrix_validate = commands.add_parser("matrix-validate")
     matrix_validate.add_argument("matrix")

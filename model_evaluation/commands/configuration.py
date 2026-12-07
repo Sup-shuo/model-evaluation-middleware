@@ -3,7 +3,6 @@ from __future__ import annotations
 import argparse
 import json
 from collections import Counter
-from pathlib import Path
 
 import yaml
 
@@ -19,16 +18,22 @@ def add_config_commands(commands: argparse._SubParsersAction) -> None:
     parser = commands.add_parser("config", help="列出、检查、查看和迁移用户配置目录")
     actions = parser.add_subparsers(dest="config_action", required=True)
 
-    listing = actions.add_parser("list", help="列出配置目录中的 System、Model 和 Evaluation")
+    listing = actions.add_parser(
+        "list", help="列出配置目录中的 System、Model 和 Evaluation"
+    )
     listing.add_argument("--kind", choices=CONFIG_KINDS)
     listing.add_argument("--format", choices=("human", "json"), default="human")
 
-    showing = actions.add_parser("show", help="显示一份原始配置；最终解析结果请使用 plan")
+    showing = actions.add_parser(
+        "show", help="显示一份原始配置；最终解析结果请使用 plan"
+    )
     showing.add_argument("kind", choices=CONFIG_KINDS)
     showing.add_argument("reference")
     showing.add_argument("--format", choices=("yaml", "json"), default="yaml")
 
-    checking = actions.add_parser("check", help="检查整个配置目录及可选的 System/Evaluation 组合")
+    checking = actions.add_parser(
+        "check", help="检查整个配置目录及可选的 System/Evaluation 组合"
+    )
     checking.add_argument("--kind", choices=CONFIG_KINDS)
     checking.add_argument("--system-config")
     checking.add_argument("--evaluation-config")
@@ -49,13 +54,23 @@ def _emit(payload: dict, *, output_format: str) -> None:
     if "entries" in payload:
         for row in payload["entries"]:
             suffix = f" ERROR: {row['error']}" if row.get("error") else ""
-            print(f"{row['kind']:<10} {row['reference']:<36} schema={row.get('schema_version') or '-'}{suffix}")
+            print(
+                f"{row['kind']:<10} {row['reference']:<36} schema={row.get('schema_version') or '-'}{suffix}"
+            )
     if "migrations" in payload:
         for row in payload["migrations"]:
-            state = "written" if row.get("written") else ("pending" if row.get("changed") else "current")
-            print(f"{row['kind']:<10} {row['reference']:<36} {row['from']} -> {row['to']} {state}")
+            state = (
+                "written"
+                if row.get("written")
+                else ("pending" if row.get("changed") else "current")
+            )
+            print(
+                f"{row['kind']:<10} {row['reference']:<36} {row['from']} -> {row['to']} {state}"
+            )
     for row in payload.get("errors") or []:
-        print(f"ERROR {row.get('kind', '-')}/{row.get('reference', '-')}: {row['error']}")
+        print(
+            f"ERROR {row.get('kind', '-')}/{row.get('reference', '-')}: {row['error']}"
+        )
     print(f"Result: {'OK' if payload.get('ok') else 'FAILED'}")
 
 
@@ -79,7 +94,9 @@ def _find_entry(app, kind: str, reference: str):
         if entry.reference == reference
     ]
     if len(matches) != 1:
-        raise ConfigError(f"expected exactly one {kind} configuration for {reference!r}, found {len(matches)}")
+        raise ConfigError(
+            f"expected exactly one {kind} configuration for {reference!r}, found {len(matches)}"
+        )
     if matches[0].error or matches[0].data is None:
         raise ConfigError(matches[0].error or "invalid configuration")
     return matches[0]
@@ -90,7 +107,11 @@ def _check_catalog(app, kind: str | None) -> dict:
     rows = _entry_rows(entries)
     counts = Counter((entry.kind, entry.reference) for entry in entries)
     duplicates = {key for key, count in counts.items() if count > 1}
-    schema_names = {"system": "user_system", "model": "user_model", "evaluation": "user_evaluation"}
+    schema_names = {
+        "system": "user_system",
+        "model": "user_model",
+        "evaluation": "user_evaluation",
+    }
     ok = True
     for entry, row in zip(entries, rows):
         if (entry.kind, entry.reference) in duplicates:
@@ -109,7 +130,11 @@ def handle_config_command(args: argparse.Namespace, app) -> bool:
         return False
     if args.config_action == "list":
         entries = scan_config_catalog(app.project_root, args.kind)
-        payload = {"ok": not any(entry.error for entry in entries), "entries": _entry_rows(entries), "count": len(entries)}
+        payload = {
+            "ok": not any(entry.error for entry in entries),
+            "entries": _entry_rows(entries),
+            "count": len(entries),
+        }
         _emit(payload, output_format=args.format)
         if not payload["ok"]:
             raise SystemExit(2)
@@ -119,15 +144,21 @@ def handle_config_command(args: argparse.Namespace, app) -> bool:
         if args.format == "json":
             print(json.dumps(entry.data, ensure_ascii=False, indent=2, sort_keys=True))
         else:
-            print(yaml.safe_dump(entry.data, allow_unicode=True, sort_keys=False), end="")
+            print(
+                yaml.safe_dump(entry.data, allow_unicode=True, sort_keys=False), end=""
+            )
         return True
     if args.config_action == "check":
         payload = _check_catalog(app, args.kind)
         if args.system_config or args.evaluation_config:
             if not (args.system_config and args.evaluation_config):
-                raise ConfigError("config check pair validation requires both --system-config and --evaluation-config")
+                raise ConfigError(
+                    "config check pair validation requires both --system-config and --evaluation-config"
+                )
             try:
-                bundle = app.load_user_config(args.system_config, args.evaluation_config)
+                bundle = app.load_user_config(
+                    args.system_config, args.evaluation_config
+                )
                 payload["pair"] = {
                     "ok": True,
                     "system": bundle.system["system"]["name"],
@@ -183,7 +214,12 @@ def handle_config_command(args: argparse.Namespace, app) -> bool:
                         "error": str(exc),
                     }
                 )
-        payload = {"ok": not errors, "write": bool(args.write), "migrations": migrations, "errors": errors}
+        payload = {
+            "ok": not errors,
+            "write": bool(args.write),
+            "migrations": migrations,
+            "errors": errors,
+        }
         _emit(payload, output_format=args.format)
         if errors:
             raise SystemExit(2)

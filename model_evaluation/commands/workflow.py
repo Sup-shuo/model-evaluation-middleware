@@ -9,7 +9,6 @@ from model_evaluation.commands.render import render_check, render_explanation
 from model_evaluation.core.resources import ResourceManager
 from model_evaluation.core.security import redact_diagnostic
 
-
 PHASES = ("validation", "planning", "doctor", "resources")
 
 
@@ -130,9 +129,8 @@ def _explanations(report: dict) -> list[dict]:
                     {
                         "phase": "resources",
                         "code": error.get("code") or "RESOURCE_UNAVAILABLE",
-                        "message": error.get("message") or (
-                            f"{claim.get('kind')} {claim.get('id')} is unavailable"
-                        ),
+                        "message": error.get("message")
+                        or (f"{claim.get('kind')} {claim.get('id')} is unavailable"),
                     }
                 )
     return explanations
@@ -150,7 +148,9 @@ def build_check_report(
         "ok": False,
         "scope": "validate-doctor-plan-resource-preview-no-service-start",
         "system": None,
-        "phases": {name: _skipped("an earlier phase did not complete") for name in PHASES},
+        "phases": {
+            name: _skipped("an earlier phase did not complete") for name in PHASES
+        },
         "explanations": [],
     }
     try:
@@ -204,13 +204,25 @@ def build_check_report(
         report["phases"]["doctor"] = {"status": "failed", "error": _error(exc)}
 
     try:
-        skipped_ids = {
-            child["plan_id"] for child, row in zip(plan["plans"], doctor["runs"])
-            if "artifact_modality" in row.get("checks", {})
-        } if report["phases"]["doctor"]["status"] == "ok" else set()
-        resources = _resource_report(dict(plan, plans=[
-            child for child in plan["plans"] if child["plan_id"] not in skipped_ids
-        ]))
+        skipped_ids = (
+            {
+                child["plan_id"]
+                for child, row in zip(plan["plans"], doctor["runs"])
+                if "artifact_modality" in row.get("checks", {})
+            }
+            if report["phases"]["doctor"]["status"] == "ok"
+            else set()
+        )
+        resources = _resource_report(
+            dict(
+                plan,
+                plans=[
+                    child
+                    for child in plan["plans"]
+                    if child["plan_id"] not in skipped_ids
+                ],
+            )
+        )
         report["phases"]["resources"] = {
             "status": "ok" if resources["ok"] else "failed",
             "details": resources,

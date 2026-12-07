@@ -19,11 +19,17 @@ class HardwareTemplate:
 
 HARDWARE_TEMPLATES = {
     "nvidia": HardwareTemplate(
-        "nvidia", "cuda", "cuda", "/usr/local/cuda",
+        "nvidia",
+        "cuda",
+        "cuda",
+        "/usr/local/cuda",
         validation_status="Real full E2E: NVIDIA A100/CUDA",
     ),
     "mlu": HardwareTemplate(
-        "mlu", "neuware", "neuware", "/usr/local/neuware",
+        "mlu",
+        "neuware",
+        "neuware",
+        "/usr/local/neuware",
         validation_status="Real full E2E: Cambricon MLU/Neuware",
     ),
     "metax": HardwareTemplate(
@@ -36,11 +42,17 @@ HARDWARE_TEMPLATES = {
     ),
     "amd": HardwareTemplate("amd", "rocm", "rocm", "/opt/rocm"),
     "ascend": HardwareTemplate(
-        "ascend", "cann", "cann", "/usr/local/Ascend/ascend-toolkit/latest",
+        "ascend",
+        "cann",
+        "cann",
+        "/usr/local/Ascend/ascend-toolkit/latest",
         validation_status="Real full text BBH E2E: Ascend 910B/CANN on the recorded vLLM-Ascend stack",
     ),
     "cpu": HardwareTemplate(
-        "cpu", "cpu", "cpu", None,
+        "cpu",
+        "cpu",
+        "cpu",
+        None,
         validation_status="Reference Mock E2E; vLLM template is contract-tested",
     ),
 }
@@ -61,17 +73,17 @@ def _system_yaml(
     devices: tuple[int | str, ...],
 ) -> str:
     selected = HARDWARE_TEMPLATES[hardware]
-    runtime_root = f"\n        root: {selected.runtime_root}" if selected.runtime_root else ""
+    runtime_root = (
+        f"\n        root: {selected.runtime_root}" if selected.runtime_root else ""
+    )
     runtime_parameters = ""
     if selected.runtime_parameters:
         values = "\n".join(
             f"          {name}: {value}" for name, value in selected.runtime_parameters
         )
         runtime_parameters = f"\n        parameters:\n{values}"
-    devices_yaml = (
-        f"\n      devices: {_yaml_scalar(list(devices))}" if devices else ""
-    )
-    return f'''schema_version: "1.3"
+    devices_yaml = f"\n      devices: {_yaml_scalar(list(devices))}" if devices else ""
+    return f"""schema_version: "1.3"
 
 system:
   name: {hardware}-local
@@ -113,11 +125,11 @@ models:
 paths:
   cache: {_yaml_scalar(cache_root)}
   results: {_yaml_scalar(results_root)}
-'''
+"""
 
 
 def _model_yaml(model_id: str, model_ref: str) -> str:
-    return f'''schema_version: "1.0"
+    return f"""schema_version: "1.0"
 
 id: {_yaml_scalar(model_id)}
 label: {_yaml_scalar(model_id)}
@@ -132,11 +144,11 @@ backends:
 
 provenance:
   policy: migration
-'''
+"""
 
 
 def _evaluation_yaml(model_id: str, benchmark: str) -> str:
-    return f'''schema_version: "1.3"
+    return f"""schema_version: "1.3"
 
 models:
   - {_yaml_scalar(model_id)}
@@ -166,10 +178,10 @@ offline: true
 execution:
   mode: serial
   continue_on_error: false
-'''
+"""
 
 
-_GITIGNORE = '''results/
+_GITIGNORE = """results/
 cache/
 runtime/
 build/
@@ -178,7 +190,7 @@ dist/
 __pycache__/
 *.pyc
 .pytest_cache/
-'''
+"""
 
 
 def initialize_project(
@@ -201,9 +213,13 @@ def initialize_project(
         devices if devices is not None else (() if hardware == "cpu" else (0,))
     )
     if hardware == "cpu" and selected_devices:
-        raise ConfigError("CPU onboarding template does not accept accelerator device IDs")
+        raise ConfigError(
+            "CPU onboarding template does not accept accelerator device IDs"
+        )
     if hardware != "cpu" and not selected_devices:
-        raise ConfigError("accelerator onboarding template requires at least one device ID")
+        raise ConfigError(
+            "accelerator onboarding template requires at least one device ID"
+        )
     if len(set(selected_devices)) != len(selected_devices):
         raise ConfigError("onboarding device IDs must be unique")
     required = {

@@ -3,8 +3,7 @@ from __future__ import annotations
 import copy
 from pathlib import Path
 
-from model_evaluation.core.artifact_modality import ArtifactModalityMismatch, modality_skip
-
+from model_evaluation.core.dispatch_inputs import check_plan_inputs
 from model_evaluation.core.errors import (
     CompatibilityError,
     ModelEvalError,
@@ -19,6 +18,7 @@ from model_evaluation.core.orchestration_pipeline import (
     prepare_platform,
     start_service,
 )
+from model_evaluation.core.parallel_execution import parallel_claims
 from model_evaluation.core.process.signals import orchestration_signal_guard
 from model_evaluation.core.results import allocate_run_dir, iso_now
 from model_evaluation.core.run_finalization import finalize_run
@@ -87,7 +87,9 @@ def _execute_allocated_run(
     stale: list[dict],
 ) -> Path:
     started_at = iso_now(plan)
-    run_dir = allocate_run_dir(orchestrator.results_root, plan)
+    run_dir = allocate_run_dir(
+        orchestrator.results_root, plan, project_root=orchestrator.layout_project_root
+    )
     context = RunContext(
         plan=plan,
         run_dir=run_dir,
@@ -133,12 +135,27 @@ def _execute_allocated_run(
     return run_dir
 
 
-def execute_plan(orchestrator, plan: dict) -> Path:
+def execute_plan(orchestrator, plan: dict, *, parallel: bool = False) -> Path:
     validate_execution_plan(plan, orchestrator.schemas)
-    reason = modality_skip(plan)
-    if reason:
-        raise ArtifactModalityMismatch(reason["message"], details=reason)
+    check_plan_inputs(orchestrator.registry, plan)
     _reject_incompatible_plan(plan)
+    if parallel:
+        claims = parallel_claims(
+            plan,
+            results_root=orchestrator.results_root,
+            cache_root=orchestrator.cache_root,
+        )
+        with (
+            orchestration_signal_guard(),
+            orchestrator.resources.run_lock(exclusive=False),
+            orchestrator.resources.acquire(claims, check_ports=False),
+            orchestrator.pm.parallel_controller(orchestrator.cache_root),
+        ):
+            orchestrator._active_plan = plan
+            stale = _recover_stale_processes(orchestrator)
+            orchestrator.resources.check_claim_ports(claims)
+            return _execute_allocated_run(orchestrator, plan, stale)
+
     non_global_claims = [
         claim for claim in plan["resources"] if claim["kind"] != "run_lock"
     ]

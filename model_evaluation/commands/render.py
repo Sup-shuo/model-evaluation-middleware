@@ -100,7 +100,9 @@ def render_check(report: dict) -> str:
     }
     for name in ("validation", "planning", "doctor", "resources"):
         phase = (report.get("phases") or {}).get(name) or {}
-        lines.append(f"[{str(phase.get('status') or 'unknown').upper()}] {labels[name]}")
+        lines.append(
+            f"[{str(phase.get('status') or 'unknown').upper()}] {labels[name]}"
+        )
         if phase.get("error"):
             lines.append(f"  {phase['error'].get('message') or '-'}")
     planning = ((report.get("phases") or {}).get("planning") or {}).get("details") or {}
@@ -119,7 +121,9 @@ def render_explanation(report: dict) -> str:
     ]
     explanations = report.get("explanations") or []
     if not explanations:
-        lines.append("No blocking issue was found by validation, doctor, planning, or resource preview.")
+        lines.append(
+            "No blocking issue was found by validation, doctor, planning, or resource preview."
+        )
     else:
         for index, item in enumerate(explanations, 1):
             lines.append(
