@@ -1,0 +1,26 @@
+schema_version: "1.3"
+model_catalog: models
+models: [salesforce-instructblip-vicuna-13b]
+benchmarks: [mmstar]
+backend:
+  profile: instructblip-native
+evaluator:
+  profile: evalscope
+  parameters:
+    dataset_hub: modelscope
+    expected_version: "1.10.0"
+    eval_batch_size: 1
+    metric_maps: {mmstar: {mean_acc: accuracy}}
+    seed: 42
+    temperature: 0
+    top_p: 1
+    top_k: 1
+    max_retries: 1
+    max_tokens: 1024
+    request_timeout: 180
+    evaluation_timeout_seconds: 172800
+    mmstar_answer_protocol: direct
+offline: true
+execution:
+  mode: serial
+  continue_on_error: false

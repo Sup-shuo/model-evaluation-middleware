@@ -1,0 +1,16 @@
+schema_version: "1.0"
+id: salesforce-instructblip-flan-t5-xl
+label: Salesforce/instructblip-flan-t5-xl
+source:
+  type: local
+  ref: Salesforce/instructblip-flan-t5-xl
+architecture: InstructBlipForConditionalGeneration
+context_length: 2048
+trust_remote_code: false
+format: safetensors
+metadata:
+  input_modalities: [image_text]
+backends:
+  instructblip_native:
+    language_model: t5
+    dtype: float32
