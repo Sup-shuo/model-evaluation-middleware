@@ -11,15 +11,7 @@ import platform
 import sys
 from pathlib import Path
 
-_DTYPES = {
-    "bf16": "bfloat16",
-    "bfloat16": "bfloat16",
-    "fp16": "float16",
-    "float16": "float16",
-    "half": "half",
-    "fp32": "float32",
-    "float32": "float32",
-}
+_DTYPES = {"bf16", "bfloat16", "fp16", "float16", "half", "fp32", "float32"}
 
 
 class PreflightFailure(RuntimeError):
@@ -35,6 +27,10 @@ def _normalized_quantization(value: object) -> str:
 
 
 _UNRESOLVED = object()
+
+# vLLM can select a loader whose name differs from the checkpoint's quant_method.
+# These are directional resolutions, never aliases between two metadata sources.
+_LOADER_RESOLUTIONS = {("gptq", "auto-gptq"), ("auto-round", "inc")}
 
 _METAX_COMPRESSED_TENSORS_RULE = {
     "device_vendor": "metax",
@@ -92,19 +88,50 @@ def _weight_group_sizes(value: object) -> list[int]:
     return sorted(found)
 
 
-def _local_quantization_metadata(
-    model_path: str,
-) -> tuple[str | None, list[int], Path]:
-    config_path = Path(model_path).resolve() / "config.json"
+def _quantization_settings(config_path: Path) -> dict:
+    native_mistral = config_path.name == "params.json"
     try:
         document = json.loads(config_path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError):
-        return None, [], config_path
+        return {}
     if not isinstance(document, dict):
-        return None, [], config_path
-    quantization = document.get("quantization_config")
+        return {}
+    quantization = document.get(
+        "quantization" if native_mistral else "quantization_config"
+    )
+    if quantization is None and not native_mistral:
+        text = document.get("text_config")
+        if isinstance(text, dict):
+            quantization = text.get("quantization_config")
     if not isinstance(quantization, dict):
-        return None, [], config_path
+        return {}
+    return quantization
+
+
+def _matches_loader(
+    configured: str | None, resolved: str | None, config_path: Path
+) -> bool:
+    if (configured, resolved) in _LOADER_RESOLUTIONS:
+        return True
+    if (configured, resolved) == ("modelopt", "modelopt-fp4"):
+        # ModelOpt also exports FP8. Only the NVFP4 algorithm selects this loader.
+        settings = _quantization_settings(config_path)
+        return (
+            _normalized_quantization(settings.get("quant_method")) == configured
+            and _normalized_quantization(settings.get("quant_algo")) == "nvfp4"
+        )
+    return False
+
+
+def _local_quantization_metadata(
+    model_path: str,
+    *,
+    native_mistral: bool = False,
+) -> tuple[str | None, list[int], Path]:
+    config_path = Path(model_path).resolve() / (
+        "params.json" if native_mistral else "config.json"
+    )
+    quantization = _quantization_settings(config_path)
     method = _normalized_quantization(
         quantization.get("quant_method") or quantization.get("format")
     )
@@ -132,7 +159,7 @@ def _validate_quantization_methods(
             "MODEL_METADATA_INCONSISTENT",
             (
                 f"model catalog declares quantization={declared_method!r}, but "
-                f"config.json declares {configured_method!r}"
+                f"{config_path.name} declares {configured_method!r}"
             ),
             details={
                 "declared_quantization": declared_method,
@@ -147,7 +174,11 @@ def _validate_quantization_methods(
         return expected
 
     resolved_method = _catalog_quantization(resolved)
-    if expected and resolved_method != expected:
+    if (
+        expected
+        and resolved_method != expected
+        and not _matches_loader(configured_method, resolved_method, config_path)
+    ):
         rendered = resolved_method or "unquantized"
         raise PreflightFailure(
             "MODEL_METADATA_INCONSISTENT",
@@ -192,6 +223,30 @@ def _validated_quantization_rule(
     return dict(rule)
 
 
+def _quantization_failure(
+    rule: dict, config_path: Path, message: str, **details
+) -> PreflightFailure:
+    recommendation = str(rule.get("recommendation") or "").strip()
+    if recommendation:
+        message += f"; recommendation: {recommendation}"
+    return PreflightFailure(
+        "MODEL_QUANTIZATION_INCOMPATIBLE",
+        message,
+        details={
+            "device_vendor": rule["device_vendor"],
+            "runtime_family": rule["runtime_family"],
+            "validated_runtime_version": rule["runtime_version"],
+            "validated_backend_version": rule["backend_version"],
+            "validated_plugin_version": rule["plugin_version"],
+            "capability_source": rule["capability_source"],
+            "quantization": rule["quantization"],
+            "model_config": str(config_path),
+            "recommendation": recommendation or None,
+            **details,
+        },
+    )
+
+
 def _enforce_quantization_rule(
     rule: dict | None,
     *,
@@ -215,30 +270,206 @@ def _enforce_quantization_rule(
     if not supported or not unsupported:
         return
 
-    recommendation = str(rule.get("recommendation") or "").strip()
-    message = (
+    raise _quantization_failure(
+        rule,
+        config_path,
         f"{rule['reason']}; model declares weight group_size={unsupported}, "
-        f"supported_group_sizes={supported}"
+        f"supported_group_sizes={supported}",
+        model_weight_group_sizes=group_sizes,
+        supported_group_sizes=supported,
     )
-    if recommendation:
-        message += f"; recommendation: {recommendation}"
-    raise PreflightFailure(
-        "MODEL_QUANTIZATION_INCOMPATIBLE",
-        message,
-        details={
-            "device_vendor": rule["device_vendor"],
-            "runtime_family": rule["runtime_family"],
-            "validated_runtime_version": rule["runtime_version"],
-            "validated_backend_version": rule["backend_version"],
-            "validated_plugin_version": rule["plugin_version"],
-            "capability_source": rule["capability_source"],
-            "quantization": method,
-            "model_weight_group_sizes": group_sizes,
-            "supported_group_sizes": supported,
-            "model_config": str(config_path),
-            "recommendation": recommendation or None,
-        },
+
+
+def _mistral_dense_fp8(config_path: Path) -> bool:
+    settings = _quantization_settings(config_path)
+    groups = settings.get("config_groups")
+    ignored = settings.get("ignore", [])
+    if (
+        settings.get("format") != "float-quantized"
+        or not isinstance(ignored, list)
+        or any(name not in ("lm_head", "output") for name in ignored)
+        or not isinstance(groups, dict)
+        or len(groups) != 1
+    ):
+        return False
+    group = next(iter(groups.values()))
+    if not isinstance(group, dict) or group.get("targets") != ["Linear"]:
+        return False
+    for name, strategy, dynamic in (
+        ("weights", "tensor", False),
+        ("input_activations", "token", True),
+    ):
+        spec = group.get(name)
+        if not (
+            isinstance(spec, dict)
+            and spec.get("type") == "float"
+            and spec.get("num_bits") == 8
+            and spec.get("symmetric") is True
+            and spec.get("strategy") == strategy
+            and spec.get("dynamic") is dynamic
+        ):
+            return False
+    return True
+
+
+def _check_metax_mistral_fp8(rule: dict, config_path: Path, config, platform) -> None:
+    key = getattr(platform, "_enum", None)
+    architectures = getattr(config.model_config, "architectures", None)
+    load_format = getattr(getattr(config, "load_config", None), "load_format", None)
+    if (
+        getattr(key, "name", None) != "OOT"
+        or getattr(platform, "device_name", None) != "maca"
+        or architectures != ["PixtralForConditionalGeneration"]
+        or load_format != "mistral"
+        or not _mistral_dense_fp8(config_path)
+    ):
+        return
+
+    # EngineArgs has loaded the plugins. Inspect the resolved registries without
+    # importing a vendor package or constructing a potentially custom loader.
+    quant = sys.modules.get("vllm_metax.quant_config.compressed_tensors")
+    loaders = sys.modules.get("vllm.model_executor.model_loader")
+    linear = sys.modules.get("vllm.model_executor.kernels.linear")
+    formats = getattr(loaders, "_LOAD_FORMAT_TO_MODEL_LOADER", None)
+    kernels = getattr(linear, "_POSSIBLE_FP8_KERNELS", None)
+    if (
+        type(getattr(config, "quant_config", None))
+        is not getattr(quant, "MacaCompressedTensorsConfig", None)
+        or not isinstance(formats, dict)
+        or "mistral" not in formats
+        or formats["mistral"] is not getattr(loaders, "DefaultModelLoader", None)
+        or not isinstance(kernels, dict)
+        or key in kernels
+    ):
+        return
+    raise _quantization_failure(
+        rule,
+        config_path,
+        "MetaX/MACA has no registered OOT FP8 W8A8 linear kernel for "
+        "this compressed-tensors Mistral checkpoint",
+        quantization_scheme="FP8 W8A8",
     )
+
+
+def _tokenizer_identity(tokenizer, *, check_prefix: bool) -> dict:
+    """Use fixed synthetic probes so comparison evidence needs no vocabulary digest."""
+    backend = getattr(tokenizer, "backend_tokenizer", None) or getattr(
+        tokenizer, "_tokenizer", None
+    )
+    normalizer = getattr(backend, "normalizer", None)
+    normalize = getattr(normalizer, "normalize_str", None)
+    normalized = normalize("Respond") if callable(normalize) else ""
+    identity = {
+        "class": type(tokenizer).__name__,
+        "normalizer": type(normalizer).__name__ if normalizer is not None else None,
+        "normalizer_prepends_marker": normalized.startswith("▁"),
+        "normalizer_status": "not_applicable",
+        "probe_ids": [
+            list(tokenizer.encode(text, add_special_tokens=False))
+            for text in ("Respond", "\nassistant")
+        ],
+    }
+    if check_prefix:
+        ids = identity["probe_ids"][0]
+        if not ids:
+            identity["normalizer_status"] = "unverified"
+            return identity
+        convert = getattr(tokenizer, "convert_ids_to_tokens", None)
+        pieces = convert(ids) if callable(convert) else []
+        # Metaspace pre-tokenizers and slow SentencePiece implementations can
+        # supply an equivalent prefix without a Prepend normalizer.
+        equivalent = ids == list(tokenizer.encode(" Respond", add_special_tokens=False))
+        preserved = (
+            identity["normalizer_prepends_marker"]
+            or (bool(pieces) and pieces[0].startswith("▁"))
+            or equivalent
+        )
+        identity["prefix_preserved"] = preserved
+        identity["normalizer_status"] = (
+            "verified" if preserved else "confirmed_mismatch"
+        )
+        if not preserved:
+            raise PreflightFailure(
+                "TOKENIZER_NORMALIZER_MISSING",
+                "add_prefix_space=true but the loaded tokenizer dropped the SentencePiece word prefix. "
+                "Use a tokenizer with Prepend('▁') or equivalent prefix handling.",
+                details={"tokenizer_identity": identity},
+            )
+    return identity
+
+
+def _load_tokenizer(path, trust_remote_code):
+    try:
+        from vllm.tokenizers import get_tokenizer
+    except ImportError:
+        try:
+            from vllm.transformers_utils.tokenizer import get_tokenizer
+        except ImportError:
+            from transformers import AutoTokenizer
+
+            return AutoTokenizer.from_pretrained(
+                str(path), local_files_only=True, trust_remote_code=trust_remote_code
+            )
+    return get_tokenizer(str(path), trust_remote_code=trust_remote_code)
+
+
+def _tokenizer_facts(payload, model):
+    path = Path(payload.get("tokenizer") or payload["model_path"])
+    if not path.is_absolute() or payload.get("checkpoint_format") == "mistral":
+        return {}
+    root = path if path.is_dir() else path.parent
+    config_path = root / "tokenizer_config.json"
+    config = (
+        json.loads(config_path.read_text(encoding="utf-8"))
+        if config_path.is_file()
+        else {}
+    )
+    tokenizer = getattr(model, "tokenizer", None)
+    if not callable(getattr(tokenizer, "encode", None)) or isinstance(
+        tokenizer, (str, bytes)
+    ):
+        tokenizer = None
+    prefix = config.get("add_prefix_space") is True
+    declared = config.get("tokenizer_class")
+    if not isinstance(declared, str) or not declared.isidentifier():
+        declared = None
+    sentencepiece = any(
+        (root / name).is_file() for name in ("tokenizer.model", "spiece.model")
+    ) or any(
+        "SentencePiece" in name
+        or name.removesuffix("Fast")
+        in {
+            "LlamaTokenizer",
+            "T5Tokenizer",
+            "AlbertTokenizer",
+            "XLMRobertaTokenizer",
+            "GemmaTokenizer",
+            "XLNetTokenizer",
+        }
+        for name in (declared or "", type(tokenizer).__name__)
+    )
+    check_prefix = prefix and sentencepiece
+    identity = {
+        "declared_class": declared,
+        "add_prefix_space": prefix,
+        "sentencepiece": sentencepiece,
+        "normalizer_status": "not_applicable",
+    }
+    try:
+        if tokenizer is None and check_prefix:
+            tokenizer = _load_tokenizer(path, bool(payload.get("trust_remote_code")))
+        if tokenizer is not None:
+            identity.update(_tokenizer_identity(tokenizer, check_prefix=check_prefix))
+        elif check_prefix:
+            identity["normalizer_status"] = "unverified"
+    except PreflightFailure:
+        raise
+    except Exception as exc:
+        # Optional identity probes must not turn loader failures into model errors.
+        identity["probe_error"] = type(exc).__name__
+        if check_prefix:
+            identity["normalizer_status"] = "unverified"
+    return {"tokenizer_identity": identity}
 
 
 def _engine_config(payload: dict):
@@ -250,8 +481,9 @@ def _engine_config(payload: dict):
             "PREFLIGHT_INPUT_INVALID", "data_parallel_size must be a positive integer"
         )
     declared_quantization = str(payload.get("quantization") or "").strip().lower()
+    native_mistral = payload.get("checkpoint_format") == "mistral"
     config_quantization, config_group_sizes, config_path = _local_quantization_metadata(
-        model_path
+        model_path, native_mistral=native_mistral
     )
     expected_quantization = _validate_quantization_methods(
         declared=declared_quantization,
@@ -274,17 +506,13 @@ def _engine_config(payload: dict):
     from vllm.engine.arg_utils import EngineArgs
     from vllm.platforms import current_platform
 
-    configured_dtype = str(payload.get("dtype") or "auto").strip().lower()
-    if configured_dtype == "auto" and declared_quantization in _DTYPES:
-        configured_dtype = _DTYPES[declared_quantization]
-
     candidates = {
         "model": model_path,
         "tokenizer": str(payload.get("tokenizer") or model_path),
         "trust_remote_code": bool(payload.get("trust_remote_code", False)),
         "max_model_len": int(payload["max_model_len"]),
         "tensor_parallel_size": int(payload.get("tensor_parallel_size", 1)),
-        "dtype": configured_dtype,
+        "dtype": payload.get("dtype") or "auto",
         "gpu_memory_utilization": float(payload.get("gpu_memory_utilization", 0.8)),
         "max_num_seqs": int(payload.get("max_num_seqs", 16)),
         "generation_config": str(payload.get("generation_config") or "vllm"),
@@ -300,9 +528,28 @@ def _engine_config(payload: dict):
             )
         candidates["language_model_only"] = True
     required = {"model", "tokenizer", "max_model_len", "tensor_parallel_size", "dtype"}
+    formats = {}
+    if native_mistral:
+        formats = {
+            "config_format": "mistral",
+            "load_format": "mistral",
+            "tokenizer_mode": "mistral",
+        }
+    elif "load_format" in payload:
+        formats["load_format"] = payload["load_format"]
+    candidates.update(formats)
+    required.update(formats)
     if explicit_dp:
         candidates["data_parallel_size"] = data_parallel_size
         required.add("data_parallel_size")
+    batch_tokens = payload.get("max_num_batched_tokens")
+    if batch_tokens is not None:
+        if isinstance(batch_tokens, str):
+            from vllm.utils.argparse_utils import human_readable_int
+
+            batch_tokens = human_readable_int(batch_tokens)
+        candidates["max_num_batched_tokens"] = batch_tokens
+        required.add("max_num_batched_tokens")
     unsupported = sorted(
         key for key in candidates if key in required and key not in supported
     )
@@ -320,6 +567,30 @@ def _engine_config(payload: dict):
         )
     kwargs = {key: value for key, value in candidates.items() if key in supported}
     config = EngineArgs(**kwargs).create_engine_config()
+    scheduler = getattr(config, "scheduler_config", None)
+    resolved_batch = getattr(scheduler, "max_num_batched_tokens", None)
+    if batch_tokens is not None and resolved_batch != batch_tokens:
+        raise PreflightFailure(
+            "MODEL_CONFIG_INCOMPATIBLE",
+            f"vLLM resolved max_num_batched_tokens={resolved_batch!r}, expected {batch_tokens}",
+            details={
+                "declared_max_num_batched_tokens": batch_tokens,
+                "resolved_max_num_batched_tokens": resolved_batch,
+            },
+        )
+    resolved_format = getattr(getattr(config, "load_config", None), "load_format", None)
+    if formats.get("load_format") == "bitsandbytes" and resolved_format not in (
+        None,
+        "bitsandbytes",
+    ):
+        raise PreflightFailure(
+            "BACKEND_API_INCOMPATIBLE",
+            f"vLLM resolved load_format={resolved_format!r}, expected bitsandbytes",
+            details={
+                "declared_load_format": "bitsandbytes",
+                "resolved_load_format": str(resolved_format),
+            },
+        )
     parallel_config = getattr(config, "parallel_config", None)
     resolved_dp = getattr(parallel_config, "data_parallel_size", None)
     if type(resolved_dp) is not int or resolved_dp < 1:
@@ -355,8 +626,15 @@ def _engine_config(payload: dict):
         group_sizes=config_group_sizes,
         config_path=config_path,
     )
+    if native_mistral and quantization_rule:
+        _check_metax_mistral_fp8(
+            quantization_rule, config_path, config, current_platform
+        )
     return {
         "backend": "vllm",
+        **(payload.get("rendering") or {}).get("facts", {}),
+        "warnings": (payload.get("rendering") or {}).get("warnings", []),
+        **_tokenizer_facts(payload, model),
         "python_executable": sys.executable,
         "python_implementation": platform.python_implementation(),
         "python_version": platform.python_version(),
@@ -370,14 +648,27 @@ def _engine_config(payload: dict):
         "declared_quantization": declared_quantization or None,
         "quantization_group_sizes": config_group_sizes,
         "dtype": str(getattr(model, "dtype", None)),
-        "max_model_len": int(getattr(model, "max_model_len")),
+        "max_model_len": int(model.max_model_len),
         "tensor_parallel_size": int(payload.get("tensor_parallel_size", 1)),
         "data_parallel_size": data_parallel_size,
         "data_parallel_size_source": "explicit_config"
         if explicit_dp
         else "adapter_default",
         "resolved_data_parallel_size": resolved_dp,
+        "resolved_max_num_batched_tokens": resolved_batch,
         "language_model_only": language_model_only,
+        "resolved_load_format": str(resolved_format)
+        if resolved_format is not None
+        else None,
+        **formats,
+        **(
+            {
+                "checkpoint_format": "mistral",
+                "model_config": str(config_path),
+            }
+            if native_mistral
+            else {}
+        ),
         "weights_loaded": False,
     }
 

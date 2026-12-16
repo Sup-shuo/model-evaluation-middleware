@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 import tempfile
 import threading
@@ -8,6 +9,7 @@ import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -113,6 +115,62 @@ class VllmChatReadinessTests(unittest.TestCase):
             context.run_dir / ".run" / "status.json", {"state": "EVALUATOR_PREFLIGHT"}
         )
         return orchestrator, context, requests
+
+    def test_probe_subprocess_timeout_can_recover_during_readiness(self):
+        orchestrator, context, requests = self._setup_service(
+            [
+                (
+                    200,
+                    {"choices": [{"message": {"role": "assistant", "content": "ok"}}]},
+                    0,
+                )
+            ],
+            evalscope.requirements({}, {}),
+        )
+        run = subprocess.run
+        attempts = []
+
+        def invoke(cmd, **kwargs):
+            body = kwargs.get("input")
+            if body and json.loads(body)["operation"] == "probe_service":
+                attempts.append(kwargs["timeout"])
+                if len(attempts) == 1:
+                    raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
+            return run(cmd, **kwargs)
+
+        with patch(
+            "model_evaluation.core.registry.adapter_registry.subprocess.run", invoke
+        ):
+            start_service(orchestrator, context)
+        self.assertEqual(len(attempts), 2)
+        self.assertLess(attempts[1], attempts[0])
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(current_state(context.run_dir), "SERVICE_READY")
+
+    def test_progress_uses_successful_writes_even_if_storage_shows_previous_state(self):
+        orchestrator, context, _ = self._setup_service([], {})
+        run_dir = context.run_dir
+        atomic_json(run_dir / ".run/status.json", {"state": "TASK_READY"})
+        orchestrator._status(run_dir, "EVALUATOR_PREFLIGHT")
+        with patch(
+            "model_evaluation.core.orchestrator.current_state",
+            return_value="TASK_READY",
+        ):
+            orchestrator._status(run_dir, "SERVICE_STARTING")
+            self.assertEqual(orchestrator._current_state(run_dir), "SERVICE_STARTING")
+        self.assertEqual(current_state(run_dir), "SERVICE_STARTING")
+        with self.assertRaisesRegex(ProcessError, "invalid run lifecycle transition"):
+            orchestrator._status(run_dir, "EVALUATING")
+        with patch(
+            "model_evaluation.core.orchestrator.atomic_json",
+            side_effect=OSError("full"),
+        ):
+            with self.assertRaises(OSError):
+                orchestrator._status(run_dir, "SERVICE_READY")
+        self.assertEqual(orchestrator._current_state(run_dir), "SERVICE_STARTING")
+        other = run_dir.with_name("other")
+        orchestrator._status(other, "CREATED")
+        self.assertEqual(orchestrator._current_state(run_dir), "SERVICE_STARTING")
 
     def test_required_chat_waits_for_real_response_after_transient_failure(self):
         orchestrator, context, requests = self._setup_service(

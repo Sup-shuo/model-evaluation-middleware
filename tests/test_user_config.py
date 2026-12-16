@@ -1915,7 +1915,7 @@ class UserConfigTests(unittest.TestCase):
             checkpoint.mkdir(parents=True)
             (checkpoint / "config.json").write_text('{"model_type":"fixture"}')
             (checkpoint / "tokenizer.json").write_text('{"model":{"type":"BPE"}}')
-            header = b'{"weight":{"data_offsets":[0,1]}}'
+            header = b'{"weight":{"data_offsets":[0,1],"dtype":"U8","shape":[1]}}'
             (checkpoint / "model.safetensors").write_bytes(
                 len(header).to_bytes(8, "little") + header + b"1"
             )

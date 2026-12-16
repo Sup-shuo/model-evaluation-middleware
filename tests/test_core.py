@@ -154,7 +154,7 @@ class CoreTests(unittest.TestCase):
         inventory = [{"id": "0", "name": "MetaX MXC500", "uuid": "GPU-test-0"}]
         with (
             patch.object(mod, "_listed_devices", return_value=inventory),
-            patch.object(mod, "_memory_bytes", return_value=64 * 1024**3),
+            patch.object(mod, "_memory", return_value={"memory_bytes": 64 * 1024**3}),
         ):
             descriptor = mod.probe({"requested_devices": [0]}, {})
         capabilities = descriptor["capabilities"]["values"]

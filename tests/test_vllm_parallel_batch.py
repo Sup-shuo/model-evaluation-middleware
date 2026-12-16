@@ -71,6 +71,7 @@ class VllmParallelBatchTests(unittest.TestCase):
                             "compatibility": {"runtime_families": ["cuda"]},
                             "environment": {"type": "current"},
                             "executable": "/bin/true",
+                            "parameters": {"cache_root": str(root / "backend-cache")},
                         }
                     },
                     "evaluator": {
@@ -171,6 +172,25 @@ class VllmParallelBatchTests(unittest.TestCase):
                     **resolved["specs"],
                     "endpoint": resolved["endpoint"],
                 }
+                workspace = next(
+                    row for row in plan["resources"] if row["kind"] == "workspace"
+                )
+                (override,) = workspace["metadata"]["write_roots"]
+                self.assertEqual(override["root"], str(root / "backend-cache"))
+                self.assertIn("backend.parameters.cache_root", override["source"])
+                parallel = {"parallel_cache_root": str(root / "cli-cache")}
+                process = vllm.plan_start(backend_input, parallel)["process"]
+                self.assertEqual(
+                    process["metadata"]["cache_roots"],
+                    {
+                        "huggingface": str(root / "backend-cache/huggingface"),
+                        "vllm": str(root / "cli-cache/vllm"),
+                    },
+                )
+                self.assertEqual(
+                    process["env_patch"]["set"]["HF_HOME"],
+                    str(root / "backend-cache/huggingface"),
+                )
                 argv = vllm.plan_start(backend_input, {})["process"]["argv"]
                 probes = vllm.plan_preflight(backend_input, {})["probes"]
                 model_probe = next(
@@ -330,6 +350,9 @@ class VllmParallelBatchTests(unittest.TestCase):
             for dp_parameters, extra_args in (
                 ({}, ["--data_parallel_size=2"]),
                 ({}, ["-dp", "2"]),
+                ({}, ["--pipeline-parallel-size=2"]),
+                ({}, ["-pp", "2"]),
+                ({}, ["--skip-tokenizer-init"]),
                 ({"data_parallel_size": 2}, ["--pipeline-parallel-size", "2"]),
             ):
                 backend_input = {

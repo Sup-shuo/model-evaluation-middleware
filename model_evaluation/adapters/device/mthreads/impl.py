@@ -10,26 +10,35 @@ import subprocess
 from model_evaluation.sdk.runtime import AdapterError
 
 
+def _memory_mb(field: str) -> int | None:
+    match = re.fullmatch(r"(\d+)\s*(?:\[MiB\]|MiB)?", field)
+    return int(match[1]) if match else None
+
+
 def _inventory(timeout: float) -> list[dict]:
     executable = shutil.which("mthreads-gmi")
     if not executable:
         raise AdapterError("DEPENDENCY_MISSING", "mthreads-gmi not found")
-    try:
-        result = subprocess.run(
-            [
-                executable,
-                "--query-gpu=index,name,uuid,memory.total",
-                "--format=csv,noheader",
-            ],
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
-        )
-    except subprocess.TimeoutExpired as exc:
-        raise AdapterError(
-            "RESOURCE_UNAVAILABLE", "mthreads-gmi timed out", retryable=True
-        ) from exc
+    # Older drivers reject optional columns. Preserve their total-only probe.
+    for suffix in (",memory.free,memory.used", ""):
+        try:
+            result = subprocess.run(
+                [
+                    executable,
+                    f"--query-gpu=index,name,uuid,memory.total{suffix}",
+                    "--format=csv,noheader",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                check=False,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise AdapterError(
+                "RESOURCE_UNAVAILABLE", "mthreads-gmi timed out", retryable=True
+            ) from exc
+        if not result.returncode:
+            break
     if result.returncode:
         raise AdapterError(
             "RESOURCE_UNAVAILABLE",
@@ -40,11 +49,11 @@ def _inventory(timeout: float) -> list[dict]:
     for row in csv.reader(result.stdout.splitlines()):
         if not row:
             continue
-        if len(row) != 4:
+        if len(row) not in (4, 5, 6):
             raise AdapterError("RESOURCE_UNAVAILABLE", "unrecognized mthreads-gmi CSV")
-        ident, name, uuid, memory = (field.strip() for field in row)
-        match = re.fullmatch(r"(\d+)\s*(?:\[MiB\]|MiB)?", memory)
-        if not ident.isdigit() or not name or not match:
+        ident, name, uuid, memory, *usage = (field.strip() for field in row)
+        total = _memory_mb(memory)
+        if not ident.isdigit() or not name or total is None:
             raise AdapterError(
                 "RESOURCE_UNAVAILABLE", "invalid mthreads-gmi device fields"
             )
@@ -53,7 +62,10 @@ def _inventory(timeout: float) -> list[dict]:
                 "id": ident,
                 "name": name,
                 "uuid": uuid,
-                "memory_bytes": int(match.group(1)) * 1024**2,
+                "memory_bytes": total * 1024**2,
+                "total_memory_mb": total,
+                "free_memory_mb": _memory_mb(usage[0]) if usage else None,
+                "used_memory_mb": _memory_mb(usage[1]) if len(usage) > 1 else None,
             }
         )
     if not devices:

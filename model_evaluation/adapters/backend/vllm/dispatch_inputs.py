@@ -3,198 +3,109 @@
 from __future__ import annotations
 
 import json
-import os
-import stat
-from collections import defaultdict
-from contextlib import contextmanager
 from pathlib import Path
-from zipfile import BadZipFile, ZipFile
 
-from model_evaluation.sdk.jsonutil import loads as json_loads_strict
+from model_evaluation.sdk.checkpoint_inputs import (
+    CheckpointInputError,
+    json_object,
+    processor,
+    safetensors_shard,
+    weights,
+)
+from model_evaluation.sdk.checkpoint_inputs import tokenizer as check_tokenizer
+from model_evaluation.sdk.jsonutil import reject_non_finite
 from model_evaluation.sdk.runtime import AdapterError
 
-
-class CheckpointInputError(AdapterError):
-    def __init__(self, message: str, *, details: dict):
-        super().__init__("DEPENDENCY_MISSING", message, details=details)
+from .impl import _CONTEXT_LIMITS, _data_parallel_size, _extra, effective_max_model_len
+from .rendering import rendering, visual_input
 
 
-@contextmanager
-def _read_file(path: Path):
-    try:
-        if not stat.S_ISREG(path.stat().st_mode):
-            raise ValueError("expected a regular file")
-        with path.open("rb") as stream:
-            yield stream
-    except (OSError, ValueError, BadZipFile, RecursionError) as exc:
-        raise CheckpointInputError(
-            f"{path}: {exc}", details={"path": str(path)}
-        ) from exc
-
-
-def _json_object(path: Path) -> dict:
-    with _read_file(path) as stream:
-        obj = json_loads_strict(stream.read().decode("utf-8"))
-        if not isinstance(obj, dict) or not obj:
-            raise ValueError("expected a non-empty JSON object")
+def _load_tekken(text: str) -> dict:
+    def read_pairs(pairs):
+        obj = {}
+        for key, value in pairs:
+            # Published Pixtral Tekken repeats identical multimodal metadata.
+            if key in obj and (
+                key != "multimodal"
+                or json.dumps(obj[key], sort_keys=True)
+                != json.dumps(value, sort_keys=True)
+            ):
+                raise ValueError(f"duplicate JSON key: {key}")
+            obj[key] = value
         return obj
 
-
-def _input_file(path: Path, *, pytorch: bool = False) -> None:
-    with _read_file(path) as stream:
-        magic = stream.read(4)
-        if not magic:
-            raise ValueError("file is empty")
-        if pytorch and magic == b"PK\x03\x04":
-            # Opening the archive reads the directory and detects a missing ZIP tail.
-            with ZipFile(stream) as archive:
-                if not archive.infolist():
-                    raise ValueError("PyTorch archive is empty")
-        elif pytorch and (len(magic) < 4 or not magic.startswith(b"\x80")):
-            raise ValueError("unrecognized PyTorch checkpoint header")
+    result = json.loads(text, object_pairs_hook=read_pairs)
+    reject_non_finite(result)
+    return result
 
 
-def _safetensors_shard(path: Path, expected_keys: set[str]) -> None:
-    with _read_file(path) as stream:
-        prefix = stream.read(8)
-        length = int.from_bytes(prefix, "little")
-        if len(prefix) != 8 or not 0 < length <= 100_000_000:
-            raise ValueError("invalid safetensors header length")
-        raw = stream.read(length)
-        if len(raw) != length or not raw.startswith(b"{"):
-            raise ValueError("invalid or truncated safetensors header")
-        header = json_loads_strict(raw.decode("utf-8"))
-        header.pop("__metadata__", None)
-        if not header:
-            raise ValueError("safetensors header contains no tensors")
-        missing = expected_keys.difference(header)
-        if missing:
-            raise ValueError(f"indexed tensor {min(missing)!r} is absent from shard")
-
-        offsets = []
-        for key, tensor in header.items():
-            pair = tensor.get("data_offsets") if isinstance(tensor, dict) else None
-            if (
-                not isinstance(pair, list)
-                or len(pair) != 2
-                or any(type(offset) is not int for offset in pair)
-                or not 0 <= pair[0] <= pair[1]
-            ):
-                raise ValueError(f"invalid safetensors offsets for {key!r}")
-            offsets.append(pair)
-        end = 0
-        for begin, limit in sorted(offsets):
-            if begin != end:
-                raise ValueError("safetensors tensor offsets have a gap or overlap")
-            end = limit
-        size = 8 + length + end
-        if os.fstat(stream.fileno()).st_size != size:
-            raise ValueError(
-                f"safetensors length disagrees with header (expected {size} bytes)"
-            )
-        if end:
-            stream.seek(-1, os.SEEK_END)
-            if not stream.read(1):
-                raise ValueError("safetensors payload tail is unreadable")
-
-
-def _indexed_shards(index: Path, suffix: str) -> dict[str, set[str]]:
-    with _read_file(index) as stream:
-        obj = json_loads_strict(stream.read().decode("utf-8"))
-        weights = obj.get("weight_map") if isinstance(obj, dict) else None
-        if not isinstance(weights, dict) or not weights:
-            raise ValueError("weight_map must be a non-empty object")
-        shards = defaultdict(set)
-        for key, name in weights.items():
-            if (
-                not isinstance(name, str)
-                or Path(name).name != name
-                or Path(name).suffix != suffix
-            ):
-                raise ValueError(
-                    f"weight_map has an invalid shard name for {key!r}: {name!r}"
-                )
-            shards[name].add(key)
-        return shards
-
-
-def _weights(root: Path) -> None:
-    for index_name, pattern, suffix in (
-        ("model.safetensors.index.json", "*.safetensors", ".safetensors"),
-        ("pytorch_model.bin.index.json", "pytorch_model*.bin", ".bin"),
+def _mistral_inputs(root: Path, tokenizer: Path, *, requires_images: bool) -> None:
+    config_path = root / "params.json"
+    config = json_object(config_path)
+    if requires_images and not (
+        isinstance(config.get("vision_encoder"), dict) and config["vision_encoder"]
     ):
-        index = root / index_name
-        if index.exists() or index.is_symlink():
-            shards = _indexed_shards(index, suffix)
-        else:
-            files = sorted(root.glob(pattern))
-            if not files:
-                continue
-            if any("-of-" in path.stem for path in files):
+        raise CheckpointInputError(
+            f"{config_path}: image input requires a native vision_encoder",
+            details={"path": str(config_path)},
+        )
+    if tokenizer.is_absolute():
+        tekken_path = tokenizer / "tekken.json" if tokenizer.is_dir() else tokenizer
+        tekken = json_object(tekken_path, loads=_load_tekken)
+        for key, expected_type in (("config", dict), ("vocab", list)):
+            if not isinstance(tekken.get(key), expected_type) or not tekken[key]:
                 raise CheckpointInputError(
-                    f"{index}: weight shards are present but the index is missing",
-                    details={"path": str(index)},
+                    f"{tekken_path}: missing native Tekken {key}",
+                    details={"path": str(tekken_path)},
                 )
-            shards = {path.name: set() for path in files}
-        for name, keys in sorted(shards.items()):
-            if suffix == ".safetensors":
-                _safetensors_shard(root / name, keys)
-            else:
-                _input_file(root / name, pytorch=True)
-        return
-    raise CheckpointInputError(
-        f"{root}: no safetensors or PyTorch model weights found",
-        details={"path": str(root)},
+        if requires_images and not (
+            isinstance(tekken.get("multimodal"), dict) and tekken["multimodal"]
+        ):
+            raise CheckpointInputError(
+                f"{tekken_path}: missing native multimodal tokenizer configuration",
+                details={"path": str(tekken_path)},
+            )
+    shard = root / "consolidated.safetensors"
+    other_shards = sorted(
+        path.name for path in root.glob("consolidated*.safetensors") if path != shard
     )
-
-
-def _tokenizer(path: Path) -> None:
-    if not path.is_dir():
-        if path.suffix == ".json":
-            _json_object(path)
-        else:
-            _input_file(path)
-        return
-    config = path / "tokenizer_config.json"
-    if config.exists():
-        _json_object(config)
-    for name in (
-        "tokenizer.json",
-        "tokenizer.model",
-        "spiece.model",
-        "vocab.txt",
-        "vocab.json",
+    if other_shards:
+        raise CheckpointInputError(
+            f"{root}: single-file Mistral route has additional consolidated files: {other_shards}",
+            details={"path": str(root)},
+        )
+    tensors = safetensors_shard(shard, {"tok_embeddings.weight", "norm.weight"})
+    layer_count = config.get("n_layers")
+    if type(layer_count) is not int or layer_count < 1:
+        raise CheckpointInputError(
+            f"{config_path}: expected a positive n_layers",
+            details={"path": str(config_path)},
+        )
+    layer_ids = {
+        parts[1]
+        for key in tensors
+        if (parts := key.split(".", 2))[0] == "layers" and len(parts) == 3
+    }
+    if len(layer_ids) != layer_count or any(
+        str(index) not in layer_ids for index in range(layer_count)
     ):
-        candidate = path / name
-        if candidate.exists():
-            if candidate.suffix == ".json":
-                _json_object(candidate)
-            else:
-                _input_file(candidate)
-            if name == "vocab.json":
-                _input_file(path / "merges.txt")
-            return
-    raise CheckpointInputError(
-        f"{path}: no tokenizer vocabulary or model found",
-        details={"path": str(path)},
-    )
-
-
-def _processor(root: Path) -> None:
-    errors = []
-    for name in ("processor_config.json", "preprocessor_config.json"):
-        path = root / name
-        try:
-            config = _json_object(path)
-            if name == "preprocessor_config.json" or config.get("image_processor"):
-                return
-            errors.append(f"{path}: no embedded image_processor")
-        except CheckpointInputError as exc:
-            errors.append(str(exc))
-    raise CheckpointInputError(
-        f"{root}: no readable image processor configuration ({'; '.join(errors)})",
-        details={"path": str(root)},
-    )
+        raise CheckpointInputError(
+            f"{shard}: consolidated Mistral language layers do not match n_layers",
+            details={"path": str(shard)},
+        )
+    if requires_images:
+        vision = config["vision_encoder"]
+        visual_parts = ["vision_encoder", "vision_language_adapter"]
+        if vision.get("mm_projector_id") == "patch_merge":
+            visual_parts.append("patch_merger")
+        if vision.get("add_pre_mm_projector_layer_norm"):
+            visual_parts.append("pre_mm_projector_norm")
+        for part in visual_parts:
+            if not any(key.startswith(f"{part}.") for key in tensors):
+                raise CheckpointInputError(
+                    f"{shard}: Mistral checkpoint is missing {part} tensors",
+                    details={"path": str(shard)},
+                )
 
 
 def _image_limit(extra: list[str]) -> int | None:
@@ -248,10 +159,84 @@ def _validate_vllm(params: dict, *, requires_images: bool) -> tuple[str, str] | 
     return None
 
 
+def _extended_context(config: dict, requested: int) -> bool:
+    maximum = config.get("model_max_length")
+    if type(maximum) is int and maximum >= requested:
+        return True
+    for key in ("rope_scaling", "rope_parameters"):
+        rope = config.get(key)
+        if not isinstance(rope, dict):
+            continue
+        # Hybrid models can configure RoPE separately for each attention type.
+        layers = (
+            rope.values()
+            if all(isinstance(v, dict) for v in rope.values())
+            else (rope,)
+        )
+        for layer in layers:
+            method = layer.get("rope_type", layer.get("type", "default"))
+            if method not in (None, "default", "none"):
+                return True
+    return False
+
+
+def _check_text_config(path: Path, requested: int, load_format: str | None) -> None:
+    config = json_object(path)
+    text = config.get("text_config") or config
+    if not isinstance(text, dict):
+        raise CheckpointInputError(
+            f"{path}: expected a text_config object", details={"path": str(path)}
+        )
+    if load_format == "bitsandbytes":
+        quant = config.get("quantization_config")
+        if quant is None:
+            quant = text.get("quantization_config")
+        if not isinstance(quant, dict) or quant.get("quant_method") != "bitsandbytes":
+            raise AdapterError(
+                "MODEL_METADATA_INCONSISTENT",
+                f"bitsandbytes loader requires prequantized bitsandbytes metadata in {path}",
+                details={"path": str(path), "parameter": "load_format"},
+            )
+    layers = text.get("layer_types")
+    count = text.get("num_hidden_layers")
+    if (
+        text.get("model_type") in {"qwen3_5_text", "qwen3_5_moe_text"}
+        and isinstance(layers, list)
+        and type(count) is int
+        and len(layers) != count
+    ):
+        raise CheckpointInputError(
+            f"{path}: layer_types has {len(layers)} entries for {count} layers",
+            details={"path": str(path)},
+        )
+    # vLLM uses the shortest language limit unless model_max_length is explicit.
+    limit = text.get("model_max_length")
+    key = "model_max_length"
+    if type(limit) is not int or limit <= 0:
+        limits = [
+            (text[k], k)
+            for k in _CONTEXT_LIMITS
+            if type(text.get(k)) is int and text[k] > 0
+        ]
+        if not limits:
+            return
+        limit, key = min(limits)
+    if (
+        limit < requested
+        and not _extended_context(text, requested)
+        and not _extended_context(config, requested)
+    ):
+        raise AdapterError(
+            "CONFIG_CONFLICT",
+            f"max_model_len={requested} exceeds {key}={limit} in {path}",
+            details={"path": str(path), "parameter": "max_model_len"},
+        )
+
+
 def check_inputs(inputs: dict, context: dict) -> dict:
     model = inputs["model"]
     deployment = inputs["deployment"]
-    requires_images = inputs.get("input_modality") == "image_text"
+    requires_images = visual_input(inputs)
     params = deployment.get("parameters") or {}
     issue = _validate_vllm(params, requires_images=requires_images)
     if issue:
@@ -269,10 +254,18 @@ def check_inputs(inputs: dict, context: dict) -> dict:
     root = Path(location["local_path"])
     tokenizer_ref = (model.get("tokenizer") or {}).get("ref")
     tokenizer = Path(location.get("tokenizer_path") or tokenizer_ref or root)
-    _json_object(root / "config.json")
+    _, load_format, _ = _extra(params, _data_parallel_size(params))
+    diagnostics = rendering(inputs, context, tokenizer)
+    if params.get("checkpoint_format") == "mistral":
+        _mistral_inputs(root, tokenizer, requires_images=requires_images)
+        return diagnostics
+    requested = effective_max_model_len(params, model)
+    _check_text_config(root / "config.json", requested, load_format)
     if tokenizer.is_absolute():
-        _tokenizer(tokenizer)
+        warning = check_tokenizer(tokenizer, max_model_len=requested)
+        if warning:
+            diagnostics["warnings"].append(warning)
     if requires_images:
-        _processor(root)
-    _weights(root)
-    return {}
+        processor(root)
+    weights(root, load_format=load_format)
+    return diagnostics

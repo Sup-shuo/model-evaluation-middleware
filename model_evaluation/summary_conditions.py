@@ -3,6 +3,8 @@
 import re
 from pathlib import PurePosixPath
 
+from model_evaluation.adapters.backend.vllm.rendering import configured_content_format
+
 COMPARISON_VERSION = 3
 
 
@@ -153,6 +155,33 @@ def comparison_conditions(
         )
         selected_devices = device.get("devices") or selected_devices
         managed = mode == "managed"
+        if managed:
+            # Older frozen records may have no rendering evidence. Do not infer
+            # template behavior by reading today's checkpoint or tokenizer.
+            evidence = {**backend_comparison, **engine}
+            if "chat_template_content_format" not in evidence:
+                selected, _ = configured_content_format(backend_parameters)
+                if selected in ("auto", "string", "openai"):
+                    evidence["chat_template_content_format"] = selected
+            if (
+                "thinking_mode" not in evidence
+                and backend_parameters.get("thinking_mode") == "required"
+            ):
+                evidence["thinking_mode"] = "required"
+            independent_tokenizer = evidence.get(
+                "external_tokenizer", independent_tokenizer
+            )
+            for field, label in (
+                ("external_tokenizer", "External tokenizer"),
+                ("chat_template_source", "Chat template source"),
+                ("chat_template_content_format", "Chat template content format"),
+                ("thinking_forced_off", "Template forces thinking off"),
+                ("thinking_mode", "Thinking mode"),
+                ("answer_protocol", "Requested answer protocol"),
+                ("tokenizer_identity", "Tokenizer identity"),
+            ):
+                if field in evidence:
+                    alignment[label] = evidence[field]
         tp = engine.get(
             "tensor_parallel_size", backend_parameters.get("tensor_parallel_size")
         )
@@ -224,6 +253,8 @@ def comparison_conditions(
             "local derived weight identity (conversion target needs verification)"
         )
     if backend == "vllm" and mode == "managed":
+        if alignment.get("Chat template content format") == "auto":
+            unknown.append("backend-selected chat template content format")
         if independent_tokenizer:
             unknown.append("independent tokenizer identity")
         if backend_comparison.get(

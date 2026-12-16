@@ -1,17 +1,23 @@
 from __future__ import annotations
 
+import errno
 import json
+import stat
 import time
 from pathlib import Path
 
+from model_evaluation.sdk.checkpoint_inputs import tokenizer as check_tokenizer
 from model_evaluation.sdk.http import (
     normalize_http_base_url,
     optional_json_probe,
     optional_json_probe_detail,
     request_json,
 )
+from model_evaluation.sdk.jsonutil import loads as json_loads_strict
 from model_evaluation.sdk.openai_service import probe_completion_capabilities
 from model_evaluation.sdk.runtime import AdapterError
+
+from .rendering import rendering
 
 RESERVED = {
     "--served-model-name",
@@ -36,6 +42,7 @@ RESERVED = {
 
 _MANAGED_PARALLEL_FLAGS = (
     "--tensor-parallel-size",
+    "--pipeline-parallel-size",
     "--device-ids",
     "--data-parallel-size",
     "--data-parallel-rank",
@@ -51,7 +58,6 @@ _MANAGED_PARALLEL_FLAGS = (
     "--data-parallel-multi-port-external-lb",
 )
 _INTERNAL_DP_TOPOLOGY_FLAGS = (
-    "--pipeline-parallel-size",
     "--prefill-context-parallel-size",
     "--nnodes",
     "--node-rank",
@@ -86,28 +92,119 @@ def _data_parallel_size(params):
     return size
 
 
+_CONTEXT_LIMITS = ("max_position_embeddings", "max_sequence_length")
+
+
+def _check_context_override(option, value):
+    protected = (*_CONTEXT_LIMITS, "model_max_length")
+    path = option.replace("_", "-").split(".")[1:]
+    if path and path[-1].replace("-", "_") in protected:
+        changes_limit = True
+    elif path in ([], ["text-config"]):
+        try:
+            fields = json_loads_strict(value)
+        except ValueError as exc:
+            raise AdapterError("CONFIG_INVALID", f"invalid {option} JSON") from exc
+        if not isinstance(fields, dict):
+            raise AdapterError("CONFIG_INVALID", f"{option} requires a JSON object")
+        changes_limit = any(
+            isinstance(item, dict) and any(key in item for key in protected)
+            for item in (fields, fields.get("text_config"))
+        )
+    else:
+        return
+    if changes_limit:
+        raise AdapterError(
+            "CONFIG_CONFLICT",
+            "hf_overrides may not replace a native context limit. Set max_model_len in the model profile.",
+        )
+
+
+def effective_max_model_len(params, model):
+    return int(params.get("max_model_len", model.get("context_length", 4096)))
+
+
 def _extra(params, dp, *, parallel=False):
     extra = params.get("extra_args") or []
     if not isinstance(extra, list) or not all(isinstance(x, str) and x for x in extra):
         raise AdapterError(
             "CONFIG_INVALID", "parameters.extra_args must be a string array"
         )
+    batch_tokens = params.get("max_num_batched_tokens")
+    if batch_tokens is not None and (type(batch_tokens) is not int or batch_tokens < 1):
+        raise AdapterError(
+            "CONFIG_INVALID", "max_num_batched_tokens must be a positive integer"
+        )
+    native_mistral = params.get("checkpoint_format") == "mistral"
+    load_format = params.get("load_format")
+    if native_mistral and load_format is not None:
+        raise AdapterError(
+            "CONFIG_CONFLICT", "checkpoint_format=mistral already selects the loader"
+        )
     long_flags = (
         *_MANAGED_PARALLEL_FLAGS,
         "--gpu-memory-utilization",
         "--language-model-only",
+        "--load-format",
+        "--max-model-len",
+        "--max-num-batched-tokens",
+        "--skip-tokenizer-init",
     )
+    if native_mistral:
+        long_flags += ("--config-format", "--tokenizer-mode")
     # vLLM's -dp family also covers rank, backend, local size and LB modes.
-    short_flags = ("-tp", "-dp")
+    short_flags = ("-tp", "-dp", "-pp")
     if dp > 1 or parallel:
         long_flags += _INTERNAL_DP_TOPOLOGY_FLAGS
-        short_flags += ("-pp", "-pcp", "-n", "-r", "-asc")
+        short_flags += ("-pcp", "-n", "-r", "-asc")
     if parallel:
         long_flags += ("--host", "--port", "--grpc-port", "--download-dir", "--config")
-    for arg in extra:
-        raw_flag = arg.split("=", 1)[0]
+    remaining = iter(extra)
+    passthrough = []
+    quantization = None
+    for arg in remaining:
+        raw_flag, sep, value = arg.partition("=")
         # Match vLLM's underscore and dotted JSON forms, and argparse's long abbreviations.
         flag = raw_flag.split(".", 1)[0].replace("_", "-")
+        if raw_flag.replace("_", "-") == "--max-num-batched-tokens":
+            if batch_tokens is not None:
+                raise AdapterError(
+                    "CONFIG_CONFLICT", "max_num_batched_tokens specified twice"
+                )
+            value = value if sep else next(remaining, "")
+            if (
+                not value
+                or value.startswith("-")
+                or (value.isdecimal() and not int(value))
+            ):
+                raise AdapterError(
+                    "CONFIG_INVALID",
+                    "--max-num-batched-tokens requires a positive value",
+                )
+            # Preserve CLI forms such as 8K for vLLM's native integer parser.
+            batch_tokens = int(value) if value.isdecimal() else value
+            passthrough.extend([raw_flag, value] if not sep else [arg])
+            continue
+        # Older catalogs selected the loader via extra_args. Keep the probe and
+        # server on the same loader regardless of which spelling was used.
+        if not native_mistral and raw_flag.replace("_", "-") == "--load-format":
+            if load_format is not None:
+                raise AdapterError("CONFIG_CONFLICT", "load_format specified twice")
+            load_format = value if sep else next(remaining, "")
+            if not load_format or load_format.startswith("-"):
+                raise AdapterError("CONFIG_INVALID", "--load-format requires a value")
+            continue
+        if flag in ("--hf-overrides", "--quantization", "-q"):
+            if not sep:
+                value = next(remaining, "")
+                if not value or value.startswith("-"):
+                    raise AdapterError("CONFIG_INVALID", f"{flag} requires a value")
+            if flag == "--hf-overrides":
+                _check_context_override(raw_flag, value)
+            else:
+                quantization = value
+            passthrough.extend([raw_flag, value] if not sep else [arg])
+            continue
         if flag == "--config":
             raise AdapterError(
                 "CONFIG_CONFLICT",
@@ -126,7 +223,21 @@ def _extra(params, dp, *, parallel=False):
                 "CONFIG_CONFLICT",
                 f"extra_args may not override adapter-owned field {raw_flag}",
             )
-    return extra
+        passthrough.append(arg)
+    if load_format is not None:
+        if not isinstance(load_format, str) or not load_format.strip():
+            raise AdapterError("CONFIG_INVALID", "load_format requires a loader name")
+        if load_format.strip().lower() == "dummy":
+            raise AdapterError(
+                "CONFIG_CONFLICT",
+                "load_format=dummy would report random weights as the selected checkpoint",
+            )
+        if load_format == "bitsandbytes" and quantization not in (None, load_format):
+            raise AdapterError(
+                "CONFIG_CONFLICT",
+                f"bitsandbytes loader conflicts with quantization={quantization}",
+            )
+    return passthrough, load_format, batch_tokens
 
 
 def _cache_env(params, c):
@@ -155,6 +266,23 @@ def _cache_env(params, c):
     return env
 
 
+def _path_available(path: Path, *, directory: bool = False) -> bool:
+    # Path.is_dir() and Path.exists() may suppress mount errors on newer Python.
+    try:
+        mode = path.stat().st_mode
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError as exc:
+        if exc.errno != errno.ENOTCONN:
+            raise
+        raise AdapterError(
+            "DEPENDENCY_MISSING",
+            f"storage unavailable for {path}: [Errno {exc.errno}] {exc.strerror}",
+            details={"path": str(path), "errno": exc.errno},
+        ) from exc
+    return not directory or stat.S_ISDIR(mode)
+
+
 def requirements(i, c):
     dep = i.get("deployment") or {}
     model = i.get("model") or {}
@@ -169,7 +297,7 @@ def requirements(i, c):
                 "managed vLLM requires absolute model_location.local_path",
             )
         model_path = Path(str(loc))
-        if not model_path.is_dir():
+        if not _path_available(model_path, directory=True):
             raise AdapterError(
                 "DEPENDENCY_MISSING", f"managed model directory not found: {model_path}"
             )
@@ -177,7 +305,7 @@ def requirements(i, c):
         tok = (dep.get("model_location") or {}).get("tokenizer_path") or (
             tokenizer.get("ref") if isinstance(tokenizer, dict) else None
         )
-        if tok and Path(str(tok)).is_absolute() and not Path(str(tok)).exists():
+        if tok and Path(str(tok)).is_absolute() and not _path_available(Path(str(tok))):
             raise AdapterError(
                 "DEPENDENCY_MISSING", f"tokenizer path unavailable: {tok}"
             )
@@ -215,7 +343,9 @@ def requirements(i, c):
         normalize_http_base_url(ep.get("base_url"))
         _auth(ep.get("auth"))
         tok = ep.get("tokenizer_path")
-        if tok and (not Path(str(tok)).is_absolute() or not Path(str(tok)).exists()):
+        if tok and (
+            not Path(str(tok)).is_absolute() or not _path_available(Path(str(tok)))
+        ):
             raise AdapterError(
                 "DEPENDENCY_MISSING", f"local tokenizer_path unavailable: {tok}"
             )
@@ -271,7 +401,7 @@ def plan_start(i, c):
     tokenizer = str(
         (dep.get("model_location") or {}).get("tokenizer_path") or tokenizer_ref or loc
     )
-    max_len = int(params.get("max_model_len", model.get("context_length", 4096)))
+    max_len = effective_max_model_len(params, model)
     auth = _auth((dep.get("endpoint") or {}).get("auth"))
     seed = int(params.get("seed", 1234))
     generation_config = str(params.get("generation_config", "vllm"))
@@ -282,7 +412,7 @@ def plan_start(i, c):
         "--tokenizer",
         tokenizer,
         "--tokenizer-mode",
-        "auto",
+        "mistral" if params.get("checkpoint_format") == "mistral" else "auto",
         "--served-model-name",
         api_model,
         "--host",
@@ -296,6 +426,8 @@ def plan_start(i, c):
         "--generation-config",
         generation_config,
     ]
+    if params.get("checkpoint_format") == "mistral":
+        argv += ["--config-format", "mistral", "--load-format", "mistral"]
     managed = {
         "tensor_parallel_size": "--tensor-parallel-size",
         "dtype": "--dtype",
@@ -320,8 +452,21 @@ def plan_start(i, c):
     chat_template = params.get("chat_template", model.get("chat_template"))
     if chat_template:
         argv += ["--chat-template", str(chat_template)]
-    extra_args = _extra(params, dp, parallel=bool(c.get("parallel_cache_root")))
+    extra_args, load_format, _ = _extra(
+        params, dp, parallel=bool(c.get("parallel_cache_root"))
+    )
+    diagnostics = rendering(i, c, tokenizer)
+    facts = diagnostics["facts"]
+    if facts["content_format_source"] in ("detected", "parameter"):
+        argv += [
+            "--chat-template-content-format",
+            facts["chat_template_content_format"],
+        ]
     argv += extra_args
+    if "max_num_batched_tokens" in params:
+        argv += ["--max-num-batched-tokens", str(params["max_num_batched_tokens"])]
+    if load_format is not None:
+        argv += ["--load-format", load_format]
     env = {
         "set": {
             "PYTHONHASHSEED": str(params.get("pythonhashseed", 1234)),
@@ -358,7 +503,14 @@ def plan_start(i, c):
         "stderr": {"mode": "merge_stdout"},
         "metadata": {},
     }
+    if c.get("parallel_cache_root"):
+        # Only the Hugging Face cache follows the explicit backend override.
+        spec["metadata"]["cache_roots"] = {
+            "huggingface": env["set"]["HF_HOME"],
+            "vllm": env["set"]["VLLM_CACHE_ROOT"],
+        }
     spec["metadata"]["comparison_backend"] = {
+        **facts,
         "seed": seed,
         "generation_config": generation_config
         if generation_config in {"vllm", "auto"}
@@ -421,7 +573,9 @@ def plan_preflight(i, c):
             "managed vLLM preflight requires absolute model_location.local_path",
         )
     dp = _data_parallel_size(params)
-    _extra(params, dp, parallel=bool(c.get("parallel_cache_root")))
+    _, load_format, batch_tokens = _extra(
+        params, dp, parallel=bool(c.get("parallel_cache_root"))
+    )
     model_tokenizer = model.get("tokenizer") or {}
     tokenizer_ref = (
         model_tokenizer.get("ref") if isinstance(model_tokenizer, dict) else None
@@ -429,7 +583,7 @@ def plan_preflight(i, c):
     tokenizer = str(
         (dep.get("model_location") or {}).get("tokenizer_path") or tokenizer_ref or loc
     )
-    max_len = int(params.get("max_model_len", model.get("context_length", 4096)))
+    max_len = effective_max_model_len(params, model)
     timeout = float(params.get("dependency_probe_timeout_seconds", 45.0))
     env = {
         "set": {
@@ -452,7 +606,21 @@ def plan_preflight(i, c):
     platform = i.get("platform") or {}
     device = platform.get("device") or {}
     runtime = platform.get("runtime") or {}
+    diagnostics = rendering(i, c, tokenizer)
+    path = Path(tokenizer)
+    if (
+        params.get("checkpoint_format") != "mistral"
+        and path.is_absolute()
+        and (
+            (path / "tokenizer.json").is_file()
+            or (path.suffix == ".json" and path.is_file())
+        )
+    ):
+        warning = check_tokenizer(path, max_model_len=max_len)
+        if warning:
+            diagnostics["warnings"].append(warning)
     payload = {
+        "rendering": diagnostics,
         "model_path": loc,
         "tokenizer": tokenizer,
         "architecture": model.get("architecture"),
@@ -471,6 +639,12 @@ def plan_preflight(i, c):
         "runtime_family": runtime.get("family"),
         "runtime_version": runtime.get("version"),
     }
+    if params.get("checkpoint_format") == "mistral":
+        payload["checkpoint_format"] = "mistral"
+    if load_format is not None:
+        payload["load_format"] = load_format
+    if batch_tokens is not None:
+        payload["max_num_batched_tokens"] = batch_tokens
     if "data_parallel_size" in params:
         payload["data_parallel_size"] = dp
     stdio = {
@@ -563,7 +737,7 @@ def probe_service(i, c):
     info_url = root + "/tokenizer_info"
     tokenize_url = root + "/tokenize"
     detokenize_url = root + "/detokenize"
-    info_ok, info_obj, info_err = optional_json_probe(
+    info_ok, _, info_err = optional_json_probe(
         info_url, method="GET", bearer=token, timeout=request_timeout
     )
     tok_ok, tok_obj, tok_err = optional_json_probe(

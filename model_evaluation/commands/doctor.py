@@ -6,7 +6,10 @@ from pathlib import Path
 
 from model_evaluation.commands.render import render_doctor
 from model_evaluation.core.artifact_modality import modality_skip
-from model_evaluation.core.dispatch_inputs import check_backend_inputs
+from model_evaluation.core.dispatch_inputs import (
+    backend_task_inputs,
+    check_backend_inputs,
+)
 from model_evaluation.core.errors import ModelEvalError
 from model_evaluation.core.security import redact_diagnostic
 
@@ -48,6 +51,7 @@ def _evaluator_check(
     cache_root: str,
     platform: dict,
     resolved_platform: dict,
+    benchmark: dict | None = None,
 ) -> tuple[dict, list]:
     client = app.registry.get("evaluator", evaluator["framework"]["adapter"])
     warnings: list = []
@@ -73,6 +77,7 @@ def _evaluator_check(
             {"evaluation": evaluator, "cache_root": cache_root},
             context={
                 "doctor": True,
+                "benchmark": benchmark or {},
                 "cache_root": cache_root,
                 "offline": True,
                 "preflight": True,
@@ -128,6 +133,7 @@ def _backend_check(
             planned = backend.invoke(
                 "plan_preflight",
                 {
+                    **backend_task_inputs(child),
                     "model": model,
                     "deployment": deployment,
                     "platform": resolved_platform,
@@ -150,6 +156,7 @@ def _backend_check(
         start = backend.invoke(
             "plan_start",
             {
+                **backend_task_inputs(child),
                 "model": model,
                 "deployment": deployment,
                 "platform": resolved_platform,
@@ -224,33 +231,46 @@ def _doctor_row(app, orchestrator, child: dict, cache_root: str) -> dict:
         row["reasons"] = [*row["reasons"], skip["message"]]
         return row
     try:
-        check_backend_inputs(app.registry, child)
+        checked = check_backend_inputs(app.registry, child)
+        if checked:
+            row["checks"]["backend_inputs"] = {"status": "ok", **checked}
+            row["warnings"].extend(
+                item["message"] for item in checked.get("warnings", [])
+            )
     except ModelEvalError as exc:
         row["checks"]["backend_inputs"] = {
             "status": "failed",
             "code": exc.code,
+            "details": exc.details,
             "error": str(exc),
         }
         row["reasons"] = [*row["reasons"], str(exc)]
         return row
-    evaluator, evaluator_warnings = _evaluator_check(
-        app,
-        orchestrator,
-        specs["evaluation"],
-        cache_root,
-        platform,
-        resolved_platform,
-    )
-    backend, backend_warnings = _backend_check(
-        app,
-        orchestrator,
-        child,
-        cache_root,
-        platform,
-        resolved_platform,
-        model,
-        specs["deployment"],
-    )
+    # Probes publish process records too. Keep them visible to parallel recovery
+    # and exclude a serial reaper until both environment checks have finished.
+    with (
+        orchestrator.resources.run_lock(exclusive=False),
+        orchestrator.pm.parallel_controller(orchestrator.cache_root),
+    ):
+        evaluator, evaluator_warnings = _evaluator_check(
+            app,
+            orchestrator,
+            specs["evaluation"],
+            cache_root,
+            platform,
+            resolved_platform,
+            specs["benchmark"],
+        )
+        backend, backend_warnings = _backend_check(
+            app,
+            orchestrator,
+            child,
+            cache_root,
+            platform,
+            resolved_platform,
+            model,
+            specs["deployment"],
+        )
     row["checks"]["evaluator_environment"] = evaluator
     row["checks"]["backend_environment"] = backend
     row["warnings"].extend(evaluator_warnings)

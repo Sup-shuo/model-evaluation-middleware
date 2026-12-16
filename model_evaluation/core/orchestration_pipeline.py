@@ -3,8 +3,11 @@ from __future__ import annotations
 import copy
 
 from model_evaluation.core.compatibility import evaluate, facts_from_environment
+from model_evaluation.core.config.platform import adapter_parameters
+from model_evaluation.core.dispatch_inputs import backend_task_inputs
 from model_evaluation.core.errors import (
     CompatibilityError,
+    InsufficientDeviceMemoryError,
     ModelEvalError,
     ProcessError,
 )
@@ -241,6 +244,53 @@ def preflight_evaluator(orchestrator, context: RunContext) -> None:
             )
 
 
+def _check_device_memory(orchestrator, context: RunContext) -> None:
+    utilization = (context.deployment.get("parameters") or {}).get(
+        "gpu_memory_utilization"
+    )
+    if type(utilization) not in (int, float) or not 0 < utilization <= 1:
+        return
+    # Dataset preparation and preflight can outlive the original memory reading.
+    # Probe the leased IDs explicitly, even for an automatically selected device.
+    device = context.resolved_platform["device"]
+    # Adapters that do not expose live memory have no additional check to run.
+    # A null reading is different: probe again in case it is now available.
+    if not any("free_memory_mb" in row for row in device["devices"]):
+        return
+    selected = [row["id"] for row in device["devices"]]
+    current = orchestrator._invoke(
+        orchestrator.registry.get("device", context.platform["device"]["adapter"]),
+        "probe",
+        {
+            "requested_devices": selected,
+            "parameters": adapter_parameters(context.platform, "device"),
+        },
+        context={"timeout_seconds": 3, "execution_revalidation": True},
+        timeout=4,
+    )
+    if current["vendor"] != device["vendor"] or {
+        row["id"] for row in current["devices"]
+    } != set(selected):
+        raise CompatibilityError("device selection changed before backend startup")
+    for row in current["devices"]:
+        free, total = row.get("free_memory_mb"), row.get("total_memory_mb")
+        if type(free) not in (int, float) or type(total) not in (int, float):
+            continue
+        required = total * utilization
+        if free < required:
+            raise InsufficientDeviceMemoryError(
+                f"device {row['id']} has {free} MiB free, requires {required} MiB "
+                f"at gpu_memory_utilization={utilization}",
+                details={
+                    "device_id": row["id"],
+                    "free_memory_mb": free,
+                    "total_memory_mb": total,
+                    "required_memory_mb": required,
+                    "gpu_memory_utilization": utilization,
+                },
+            )
+
+
 def start_service(orchestrator, context: RunContext) -> None:
     deployment = context.deployment
     backend = orchestrator.registry.get("backend", deployment["backend"]["adapter"])
@@ -253,6 +303,7 @@ def start_service(orchestrator, context: RunContext) -> None:
         backend,
         "plan_start",
         {
+            **backend_task_inputs(context.plan),
             "model": context.model,
             "deployment": deployment,
             "platform": context.resolved_platform,
@@ -289,6 +340,7 @@ def start_service(orchestrator, context: RunContext) -> None:
                 backend,
                 "plan_preflight",
                 {
+                    **backend_task_inputs(context.plan),
                     "model": context.model,
                     "deployment": deployment,
                     "platform": resolved,
@@ -339,6 +391,7 @@ def start_service(orchestrator, context: RunContext) -> None:
         if comparison is not None:
             context.runtime_versions["backend"]["comparison"] = comparison
         orchestrator._save_runtime_versions(context.run_dir, context.runtime_versions)
+        _check_device_memory(orchestrator, context)
         orchestrator.resources.check_claim_ports(context.plan["resources"])
         context.backend_handle = orchestrator.pm.start(process)
 

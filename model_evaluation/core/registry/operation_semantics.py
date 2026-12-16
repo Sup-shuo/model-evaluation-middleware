@@ -139,8 +139,19 @@ def _validate_backend(schemas, operation, output, input_obj, label) -> None:
             label=label,
         )
     elif operation == "check_inputs":
-        if output:
-            raise AdapterProtocolError(f"{label} must be empty on success")
+        warnings = output.get("warnings", [])
+        if (
+            output.keys() - {"facts", "warnings"}
+            or not isinstance(output.get("facts", {}), dict)
+            or not isinstance(warnings, list)
+            or any(
+                not isinstance(item, dict)
+                or not isinstance(item.get("code"), str)
+                or not isinstance(item.get("message"), str)
+                for item in warnings
+            )
+        ):
+            raise AdapterProtocolError(f"{label} invalid input diagnostics")
     elif operation == "plan_preflight":
         schemas.validate("backend_preflight_plan", output)
         probes = output.get("probes", [])

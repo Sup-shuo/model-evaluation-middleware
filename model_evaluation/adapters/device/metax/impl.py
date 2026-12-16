@@ -10,7 +10,10 @@ _DEVICE_LINE = re.compile(
     r"^GPU#(?P<id>\d+)\s+(?P<model>\S+)\s+(?P<pci>\S+)\s+"
     r"(?P<status>.*?)\s+\(UUID:\s*(?P<uuid>[^)]+)\)\s*$"
 )
-_MEMORY_TOTAL = re.compile(r"^\s*vis_vram total\s*:\s*(\d+)\s+KB\s*$", re.MULTILINE)
+_MEMORY = re.compile(
+    r"^\s*vis_vram\s+(total|free|used)\s*:\s*(\d+)\s+K(?:i)?B\s*$",
+    re.MULTILINE | re.IGNORECASE,
+)
 
 
 def _run(argv: list[str], timeout: float) -> subprocess.CompletedProcess[str]:
@@ -69,15 +72,31 @@ def _listed_devices(timeout: float = 2.0) -> list[dict[str, object]]:
     return devices
 
 
-def _memory_bytes(device_id: str, timeout: float) -> int | None:
+def _memory(device_id: str, timeout: float) -> dict:
     executable = shutil.which("mx-smi")
-    if not executable:
-        return None
-    process = _run([executable, "--show-memory", "-i", device_id], timeout)
-    if process.returncode:
-        return None
-    match = _MEMORY_TOTAL.search(process.stdout or "")
-    return int(match.group(1)) * 1024 if match else None
+    values = {}
+    if executable:
+        process = _run([executable, "--show-memory", "-i", device_id], timeout)
+        if not process.returncode:
+            values = {
+                key.lower(): int(value)
+                for key, value in _MEMORY.findall(process.stdout or "")
+            }
+            # Some C500 drivers only report usage and the two counters.
+            if (
+                "total" in values
+                and "used" in values
+                and 0 <= values["used"] <= values["total"]
+                and not re.search(r"(?im)^\s*vis_vram\s+free\s*:", process.stdout or "")
+            ):
+                values["free"] = values["total"] - values["used"]
+    memory = {
+        f"{key}_memory_mb": values[key] / 1024 if key in values else None
+        for key in ("total", "free", "used")
+    }
+    if "total" in values:
+        memory["memory_bytes"] = values["total"] * 1024
+    return memory
 
 
 def probe(inputs: dict, context: dict) -> dict:
@@ -95,9 +114,7 @@ def probe(inputs: dict, context: dict) -> dict:
             retryable=True,
         )
     for item in selected:
-        memory_bytes = _memory_bytes(str(item["id"]), timeout)
-        if memory_bytes is not None:
-            item["memory_bytes"] = memory_bytes
+        item.update(_memory(str(item["id"]), timeout))
 
     return {
         "schema_version": "1.0",
