@@ -13,6 +13,7 @@ from model_evaluation.core.backend_preflight import (
 from model_evaluation.core.config.platform import adapter_parameters
 from model_evaluation.core.errors import (
     AdapterExecutionError,
+    AdapterTimeoutError,
     CompatibilityError,
     ProcessError,
 )
@@ -65,6 +66,7 @@ class Orchestrator:
         self.cache_root = Path(cache_root).resolve()
         self._warning_events: list[dict] = []
         self._active_plan: dict = {}
+        self._last_status: tuple[Path, str] | None = None
 
     def _invoke(
         self,
@@ -106,9 +108,11 @@ class Orchestrator:
         return run_id_base(plan)
 
     def _status(self, run_dir: Path, state: str, **extra) -> None:
-        validate_state_transition(current_state(run_dir), state)
+        validate_state_transition(self._current_state(run_dir), state)
         record = {"state": state, "time": iso_now(self._active_plan), **extra}
         atomic_json(run_dir / ".run" / "status.json", record)
+        # The controller is the sole writer. A remote mount can still serve the old file.
+        self._last_status = (run_dir, state)
 
     def _status_best_effort(self, run_dir: Path, state: str, **extra) -> None:
         try:
@@ -168,10 +172,10 @@ class Orchestrator:
                     },
                     timeout=call_budget,
                 )
-            except AdapterExecutionError as exc:
-                last = exc
-                if not exc.retryable:
+            except (AdapterTimeoutError, AdapterExecutionError) as exc:
+                if isinstance(exc, AdapterExecutionError) and not exc.retryable:
                     raise
+                last = exc
                 time.sleep(min(0.5, max(0.0, deadline - time.monotonic())))
         raise ProcessError(
             f"service readiness timeout after {timeout_seconds}s: {last}"
@@ -458,8 +462,9 @@ class Orchestrator:
     def _error_record(self, exc: BaseException) -> dict:
         return error_record(exc, redact=self._redact_diagnostic)
 
-    @staticmethod
-    def _current_state(run_dir: Path) -> str | None:
+    def _current_state(self, run_dir: Path) -> str | None:
+        if self._last_status is not None and self._last_status[0] == run_dir:
+            return self._last_status[1]
         return current_state(run_dir)
 
     def _append_core_error(self, run_dir: Path, stage: str, exc: BaseException) -> None:

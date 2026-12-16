@@ -25,6 +25,10 @@ class AdapterProtocolError(ModelEvalError):
     code = "ADAPTER_PROTOCOL_ERROR"
 
 
+class AdapterTimeoutError(AdapterProtocolError):
+    """The adapter subprocess exhausted the time allowed for one invocation."""
+
+
 class AdapterExecutionError(ModelEvalError):
     def __init__(
         self,
@@ -45,6 +49,10 @@ class CompatibilityError(ModelEvalError):
 
 class ResourceError(ModelEvalError):
     code = "RESOURCE_UNAVAILABLE"
+
+
+class InsufficientDeviceMemoryError(ResourceError):
+    retryable = True
 
 
 class ProcessError(ModelEvalError):

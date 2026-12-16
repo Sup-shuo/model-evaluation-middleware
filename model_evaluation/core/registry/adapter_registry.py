@@ -10,6 +10,7 @@ from pathlib import Path
 from model_evaluation.core.errors import (
     AdapterExecutionError,
     AdapterProtocolError,
+    AdapterTimeoutError,
     ConfigError,
 )
 from model_evaluation.core.registry.operation_contracts import (
@@ -140,7 +141,7 @@ class AdapterClient:
                 env=_adapter_process_env(),
             )
         except subprocess.TimeoutExpired as exc:
-            raise AdapterProtocolError(
+            raise AdapterTimeoutError(
                 f"adapter {self.identity.kind}/{self.identity.name} operation {operation} timed out"
             ) from exc
         try:
