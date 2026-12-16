@@ -41,6 +41,14 @@ class MetricsView:
     def summary(self) -> dict:
         return copy.deepcopy(self._payload.get("summary") or {})
 
+    def scope(self) -> dict:
+        """Return only execution scope fields recorded in metrics.json."""
+        return {
+            key: self._payload[key]
+            for key in ("run_mode", "sample_limit")
+            if key in self._payload
+        }
+
     def groups(self) -> dict:
         return copy.deepcopy(self._payload.get("groups") or {})
 

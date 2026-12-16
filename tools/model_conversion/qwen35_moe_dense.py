@@ -17,7 +17,6 @@ from compressed_tensors.compressors import BaseCompressor
 from compressed_tensors.quantization import QuantizationConfig
 from safetensors import safe_open
 
-
 LogFunction = Callable[..., None]
 
 
@@ -36,9 +35,7 @@ def _tensor_locations(source: Path) -> dict[str, Path]:
 
 def _schemes(raw_quantization: dict[str, Any]) -> dict[str, Any]:
     config = QuantizationConfig.model_validate(raw_quantization)
-    schemes = {
-        str(scheme.format): scheme for scheme in config.config_groups.values()
-    }
+    schemes = {str(scheme.format): scheme for scheme in config.config_groups.values()}
     required = {"float-quantized", "nvfp4-pack-quantized"}
     missing = sorted(required - set(schemes))
     if missing:
@@ -114,19 +111,14 @@ def _expected_source_keys(
             )
             for expert_index in range(num_experts):
                 for source_projection in source_projections:
-                    module_name = (
-                        f"{prefix}.{expert_index}.{source_projection}"
-                    )
+                    module_name = f"{prefix}.{expert_index}.{source_projection}"
                     *_, keys = _module_keys(module_name, locations, schemes)
                     expected.update(keys)
             continue
 
         if key.endswith(".weight"):
             module_name = key[: -len(".weight")]
-            if (
-                key in locations
-                or f"{module_name}.weight_packed" in locations
-            ):
+            if key in locations or f"{module_name}.weight_packed" in locations:
                 *_, keys = _module_keys(module_name, locations, schemes)
                 expected.update(keys)
                 continue
@@ -151,8 +143,7 @@ def _normalize(
         )
     if value.dtype != expected_dtype:
         raise RuntimeError(
-            f"decompressed dtype mismatch for {key}: "
-            f"{value.dtype} != {expected_dtype}"
+            f"decompressed dtype mismatch for {key}: {value.dtype} != {expected_dtype}"
         )
     if value.is_floating_point() and not bool(torch.isfinite(value).all()):
         raise RuntimeError(f"decompressed tensor is non-finite: {key}")
@@ -186,9 +177,7 @@ def build_qwen35_moe_dense_state(
         and not key.startswith(auxiliary_prefixes)
     ]
     if invalid_extras:
-        raise RuntimeError(
-            f"unexpected source tensor keys: {invalid_extras[:20]}"
-        )
+        raise RuntimeError(f"unexpected source tensor keys: {invalid_extras[:20]}")
     log(
         "moe_source_contract_ready",
         target_keys=len(target_shapes),
@@ -199,16 +188,12 @@ def build_qwen35_moe_dense_state(
 
     state: dict[str, torch.Tensor] = {}
     consumed: set[str] = set()
-    fused_total = sum(
-        _fused_expert_spec(key) is not None for key in target_shapes
-    )
+    fused_total = sum(_fused_expert_spec(key) is not None for key in target_shapes)
     fused_done = 0
 
     with ExitStack() as stack:
         handles = {
-            shard: stack.enter_context(
-                safe_open(shard, framework="pt", device="cpu")
-            )
+            shard: stack.enter_context(safe_open(shard, framework="pt", device="cpu"))
             for shard in sorted(set(locations.values()))
         }
 
@@ -242,12 +227,12 @@ def build_qwen35_moe_dense_state(
                 )
                 for expert_index in range(expected_shape[0]):
                     if projection == "gate_up_proj":
-                        gate = load_projection(
-                            f"{prefix}.{expert_index}.gate_proj"
-                        ).to(expected_dtype)
-                        up = load_projection(
-                            f"{prefix}.{expert_index}.up_proj"
-                        ).to(expected_dtype)
+                        gate = load_projection(f"{prefix}.{expert_index}.gate_proj").to(
+                            expected_dtype
+                        )
+                        up = load_projection(f"{prefix}.{expert_index}.up_proj").to(
+                            expected_dtype
+                        )
                         value = torch.cat((gate, up), dim=0)
                         del gate, up
                     else:
@@ -277,10 +262,7 @@ def build_qwen35_moe_dense_state(
 
             if key.endswith(".weight"):
                 module_name = key[: -len(".weight")]
-                if (
-                    key in locations
-                    or f"{module_name}.weight_packed" in locations
-                ):
+                if key in locations or f"{module_name}.weight_packed" in locations:
                     value = load_projection(module_name)
                 else:
                     raise RuntimeError(f"source cannot map target tensor: {key}")

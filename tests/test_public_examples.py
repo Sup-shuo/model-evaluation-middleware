@@ -6,7 +6,6 @@ from pathlib import Path
 from model_evaluation.core.app import Application
 from model_evaluation.core.config.parsing import load_yaml_strict
 
-
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE_ROOT = ROOT / "model_evaluation"
 
@@ -23,7 +22,9 @@ class PublicExampleTests(unittest.TestCase):
             self.assertNotIn("evaluator", defaults, path.name)
 
         evaluation_paths = [ROOT / "config" / "evaluation.yaml"]
-        evaluation_paths.extend(sorted((ROOT / "config" / "evaluations").glob("*.yaml")))
+        evaluation_paths.extend(
+            sorted((ROOT / "config" / "evaluations").glob("*.yaml"))
+        )
         for path in evaluation_paths:
             evaluation = load_yaml_strict(path.read_text(encoding="utf-8"))
             self.assertEqual(evaluation["schema_version"], "1.3", path.name)
@@ -56,7 +57,9 @@ class PublicExampleTests(unittest.TestCase):
                 ROOT / "config" / "evaluations" / f"{evaluation_id}.yaml",
             )
             self.assertEqual(bundle.evaluation["models"], [model_id])
-            self.assertEqual(bundle.generated["selected_profiles"]["hardware"], hardware)
+            self.assertEqual(
+                bundle.generated["selected_profiles"]["hardware"], hardware
+            )
             self.assertEqual(bundle.generated["selected_profiles"]["backend"], backend)
             seen_models.add(model_id)
             seen_hardware.add(hardware)
@@ -80,7 +83,6 @@ class PublicExampleTests(unittest.TestCase):
         self.assertTrue(bundle.evaluation["execution"]["continue_on_error"])
 
     def test_models_do_not_own_machine_paths_or_capacity(self):
-        app = Application(PACKAGE_ROOT, ROOT)
         forbidden = {
             "devices",
             "model_root",

@@ -8,8 +8,6 @@ after a clean Transformers reload and source-equivalence validation.
 
 from __future__ import annotations
 
-from component_retention import component_retention
-
 import argparse
 import copy
 import gc
@@ -21,6 +19,8 @@ import sys
 import time
 from pathlib import Path
 from typing import Any
+
+from component_retention import component_retention
 
 # This utility is a CPU-only model conversion.  The MLU vLLM environment also
 # exposes torch_mlu, but importing that optional backend in a CPU conversion
@@ -40,6 +40,7 @@ importlib.util.find_spec = _conversion_find_spec
 
 import torch
 from accelerate import init_empty_weights
+
 try:
     from compressed_tensors.compressors.pack_quantized.base import (
         PackedQuantizationCompressor,
@@ -67,7 +68,6 @@ except ImportError:
     Qwen3_5ForConditionalGeneration = None
 from transformers.utils.quantization_config import CompressedTensorsConfig
 
-
 AUX_SUFFIXES = (
     ".weight_packed",
     ".weight_scale",
@@ -89,10 +89,14 @@ if Qwen3_5Config is not None and Qwen3_5ForConditionalGeneration is not None:
     )
 
 
-def decompress_weight(module_state: dict[str, torch.Tensor], scheme: QuantizationScheme) -> torch.Tensor:
+def decompress_weight(
+    module_state: dict[str, torch.Tensor], scheme: QuantizationScheme
+) -> torch.Tensor:
     if _CT_DECOMPRESS_API == "state_dict_classmethod":
         return PackedQuantizationCompressor.decompress(module_state, scheme)["weight"]
-    return PackedQuantizationCompressor().decompress_weight(module_state, scheme.weights)
+    return PackedQuantizationCompressor().decompress_weight(
+        module_state, scheme.weights
+    )
 
 
 def log(stage: str, **fields: Any) -> None:
@@ -112,7 +116,9 @@ def write_json(path: Path, value: Any) -> None:
         handle.write("\n")
 
 
-def build_tensor_index(root: Path) -> tuple[dict[str, Path], dict[str, tuple[tuple[int, ...], str]]]:
+def build_tensor_index(
+    root: Path,
+) -> tuple[dict[str, Path], dict[str, tuple[tuple[int, ...], str]]]:
     locations: dict[str, Path] = {}
     information: dict[str, tuple[tuple[int, ...], str]] = {}
     for shard in sorted(root.glob("*.safetensors")):
@@ -157,7 +163,9 @@ def copy_non_weight_assets(source: Path, temporary: Path) -> None:
         shutil.copy2(entry, temporary / entry.name)
 
 
-def validate_index(root: Path) -> tuple[dict[str, Path], dict[str, str], dict[str, str]]:
+def validate_index(
+    root: Path,
+) -> tuple[dict[str, Path], dict[str, str], dict[str, str]]:
     index_path = root / "model.safetensors.index.json"
     if not index_path.is_file():
         raise RuntimeError("model.safetensors.index.json is missing")
@@ -223,7 +231,9 @@ def main() -> int:
     if not source.is_dir():
         raise RuntimeError(f"source is not a directory: {source}")
     if temporary.exists() or final.exists():
-        raise RuntimeError(f"temporary/final target already exists: {temporary} / {final}")
+        raise RuntimeError(
+            f"temporary/final target already exists: {temporary} / {final}"
+        )
     if temporary.parent != final.parent:
         raise RuntimeError("temporary and final must share a parent for atomic rename")
 
@@ -266,7 +276,9 @@ def main() -> int:
                 companions.append(prefix + "weight_zero_point")
             absent = [key for key in companions if key not in source_locations]
             if absent:
-                raise RuntimeError(f"missing packed companions for {packed_key}: {absent}")
+                raise RuntimeError(
+                    f"missing packed companions for {packed_key}: {absent}"
+                )
         text_config_json = source_config_json.get("text_config") or {}
         tie_word_embeddings = bool(
             source_config_json.get("tie_word_embeddings")
@@ -344,7 +356,12 @@ def main() -> int:
             low_cpu_mem_usage=True,
             output_loading_info=True,
         )
-        for field in ("missing_keys", "unexpected_keys", "mismatched_keys", "error_msgs"):
+        for field in (
+            "missing_keys",
+            "unexpected_keys",
+            "mismatched_keys",
+            "error_msgs",
+        ):
             values = loading_info.get(field) or []
             if values:
                 raise RuntimeError(f"source load {field}: {values[:20]}")
@@ -451,7 +468,9 @@ def main() -> int:
         clean_save_config.use_cache = True
         with init_empty_weights():
             clean_model = model_class(clean_save_config)
-        assign_info = clean_model.load_state_dict(filtered_state, strict=True, assign=True)
+        assign_info = clean_model.load_state_dict(
+            filtered_state, strict=True, assign=True
+        )
         if assign_info.missing_keys or assign_info.unexpected_keys:
             raise RuntimeError(
                 f"clean model assignment failed: missing={assign_info.missing_keys[:20]} "
@@ -491,8 +510,8 @@ def main() -> int:
         if effective_output_keys != set(target_shapes):
             raise RuntimeError(
                 "serialized target key mismatch: "
-                f"missing={sorted(set(target_shapes)-effective_output_keys)[:20]} "
-                f"unexpected={sorted(effective_output_keys-set(target_shapes))[:20]}"
+                f"missing={sorted(set(target_shapes) - effective_output_keys)[:20]} "
+                f"unexpected={sorted(effective_output_keys - set(target_shapes))[:20]}"
             )
         log(
             "save_index_ok",
@@ -551,7 +570,9 @@ def main() -> int:
                 raise RuntimeError(f"source reference shape mismatch for {key}")
             if not torch.equal(reference, derived):
                 delta = float((reference.float() - derived.float()).abs().max())
-                raise RuntimeError(f"source equivalence mismatch for {key}: max_abs={delta}")
+                raise RuntimeError(
+                    f"source equivalence mismatch for {key}: max_abs={delta}"
+                )
             del reference, derived
             if position % 100 == 0:
                 log("equivalence_progress", checked=position, total=len(target_shapes))
@@ -569,15 +590,24 @@ def main() -> int:
             low_cpu_mem_usage=True,
             output_loading_info=True,
         )
-        for field in ("missing_keys", "unexpected_keys", "mismatched_keys", "error_msgs"):
+        for field in (
+            "missing_keys",
+            "unexpected_keys",
+            "mismatched_keys",
+            "error_msgs",
+        ):
             values = reload_info.get(field) or []
             if values:
                 raise RuntimeError(f"clean reload {field}: {values[:20]}")
         if getattr(reloaded.config, "quantization_config", None) is not None:
             raise RuntimeError("clean reload retained quantization metadata")
-        if any(parameter.dtype != torch.bfloat16 for parameter in reloaded.parameters()):
+        if any(
+            parameter.dtype != torch.bfloat16 for parameter in reloaded.parameters()
+        ):
             raise RuntimeError("clean reload has non-BF16 parameters")
-        reloaded_parameter_count = sum(parameter.numel() for parameter in reloaded.parameters())
+        reloaded_parameter_count = sum(
+            parameter.numel() for parameter in reloaded.parameters()
+        )
         if reloaded_parameter_count != target_parameter_count:
             raise RuntimeError(
                 f"parameter count mismatch: target={target_parameter_count} "
@@ -596,7 +626,9 @@ def main() -> int:
                 + ("symmetric" if weights.symmetric else "asymmetric")
             ),
             "derived_format": "dense BF16 safetensors",
-            "component_retention": component_retention(source_locations, output_locations),
+            "component_retention": component_retention(
+                source_locations, output_locations
+            ),
             "transformers": __import__("transformers").__version__,
             "compressed_tensors": __import__("compressed_tensors").__version__,
             "method": (

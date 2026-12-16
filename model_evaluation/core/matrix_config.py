@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from urllib.parse import urljoin
 
 from jsonschema import Draft202012Validator, RefResolver
 
@@ -14,32 +15,45 @@ class MatrixSchemas:
     def __init__(self, root: str | Path):
         self.root = Path(root).resolve()
 
+    @staticmethod
+    def _schema_document(path: Path) -> dict:
+        document = load_json_strict(path.read_text(encoding="utf-8"))
+        document["$id"] = path.as_uri()
+
+        def absolute_refs(value: object, base_uri: str) -> None:
+            if isinstance(value, list):
+                for child in value:
+                    absolute_refs(child, base_uri)
+            elif isinstance(value, dict):
+                identifier = value.get("$id")
+                if isinstance(identifier, str):
+                    base_uri = urljoin(base_uri, identifier)
+                    value["$id"] = base_uri
+                for key, child in value.items():
+                    if key in {"$ref", "$dynamicRef"} and isinstance(child, str):
+                        value[key] = urljoin(base_uri, child)
+                    else:
+                        absolute_refs(child, base_uri)
+
+        # RefResolver shares scope across nested/sibling references. Anchor
+        # both IDs and references to their document, not its mutable stack.
+        # Only in-memory copies change; packaged schemas stay portable.
+        absolute_refs(document, path.as_uri())
+        return document
+
     def _load(self, name: str) -> dict:
         path = self.root / f"{name}.schema.json"
         if not path.is_file():
             raise ConfigError(f"matrix schema missing: {path}")
-        return load_json_strict(path.read_text(encoding="utf-8"))
+        return self._schema_document(path)
 
     def _resolver_store(self) -> dict[str, dict]:
-        """Preload package schemas so validation never performs remote I/O.
-
-        ``jsonschema.RefResolver`` applies nested relative ``$id`` scopes
-        differently across supported jsonschema releases. Register the
-        canonical schema URI and legacy ancestor shadow URIs while the project still
-        supports RefResolver.
-        """
-
-        protocol_root = self.root.parent
-        resolution_roots = (protocol_root, *protocol_root.parents)
-        store: dict[str, dict] = {}
-        for path in protocol_root.glob("*.schema.json"):
-            document = load_json_strict(path.read_text(encoding="utf-8"))
-            for root in resolution_roots:
-                store[(root / path.name).as_uri()] = document
-        for path in self.root.glob("*.schema.json"):
-            document = load_json_strict(path.read_text(encoding="utf-8"))
-            store[path.as_uri()] = document
-        return store
+        """Preload canonical package schemas without ancestor shadow aliases."""
+        paths = (
+            *self.root.parent.glob("*.schema.json"),
+            *self.root.glob("*.schema.json"),
+        )
+        return {path.as_uri(): self._schema_document(path) for path in paths}
 
     def validate(self, name: str, value: object) -> None:
         schema = self._load(name)
@@ -57,7 +71,9 @@ class MatrixSchemas:
             ),
             format_checker=contract_format_checker(),
         )
-        errors = sorted(validator.iter_errors(value), key=lambda error: list(error.absolute_path))
+        errors = sorted(
+            validator.iter_errors(value), key=lambda error: list(error.absolute_path)
+        )
         if errors:
             error = errors[0]
             path = ".".join(map(str, error.absolute_path)) or "<root>"

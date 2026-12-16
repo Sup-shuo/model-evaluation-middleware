@@ -1,0 +1,12 @@
+schema_version: "1.0"
+id: salesforce-instructblip-vicuna-13b
+label: Salesforce/instructblip-vicuna-13b
+source:
+  type: local
+  ref: Salesforce/instructblip-vicuna-13b
+architecture: InstructBlipForConditionalGeneration
+context_length: 2048
+trust_remote_code: false
+format: safetensors
+metadata:
+  input_modalities: [image_text]

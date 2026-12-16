@@ -3,7 +3,6 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-
 _OBJECT_ID = re.compile(r"[0-9a-fA-F]{40,64}")
 _SMALL_METADATA_LIMIT = 8192
 _PACKED_REFS_LIMIT = 16 * 1024 * 1024
@@ -45,7 +44,7 @@ def _git_directory(root: Path) -> Path | None:
     prefix = "gitdir:"
     if not line.lower().startswith(prefix):
         return None
-    raw = Path(line[len(prefix):].strip()).expanduser()
+    raw = Path(line[len(prefix) :].strip()).expanduser()
     candidate = raw if raw.is_absolute() else root / raw
     try:
         candidate = candidate.resolve()
@@ -83,8 +82,14 @@ def _valid_ref(value: str) -> str | None:
         or "//" in ref
         or ".." in ref
         or "@{" in ref
-        or any(ord(char) < 32 or ord(char) == 127 or char in _INVALID_REF_CHARS for char in ref)
-        or any(not part or part.startswith(".") or part.endswith((".", ".lock")) for part in parts)
+        or any(
+            ord(char) < 32 or ord(char) == 127 or char in _INVALID_REF_CHARS
+            for char in ref
+        )
+        or any(
+            not part or part.startswith(".") or part.endswith((".", ".lock"))
+            for part in parts
+        )
     ):
         return None
     return ref

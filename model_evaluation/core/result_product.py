@@ -7,7 +7,6 @@ from model_evaluation.core.errors import ResultProductError
 from model_evaluation.core.performance import validate_performance_values
 from model_evaluation.core.serialization import json_loads_strict
 
-
 FINAL_PRODUCT_FILES = {
     "run_config": "config/run_config.json",
     "runtime_versions": "config/runtime_versions.json",
@@ -24,13 +23,17 @@ def _load(path: Path) -> dict:
         raise ResultProductError(f"result product file is missing: {path.name}")
     value = json_loads_strict(path.read_text(encoding="utf-8"))
     if not isinstance(value, dict):
-        raise ResultProductError(f"result product file must contain an object: {path.name}")
+        raise ResultProductError(
+            f"result product file must contain an object: {path.name}"
+        )
     return value
 
 
 def _same(label: str, left: object, right: object) -> None:
     if left != right:
-        raise ResultProductError(f"result product mismatch for {label}: {left!r} != {right!r}")
+        raise ResultProductError(
+            f"result product mismatch for {label}: {left!r} != {right!r}"
+        )
 
 
 def _not_after(label: str, earlier: str, later: str) -> None:
@@ -50,13 +53,17 @@ def _not_after(label: str, earlier: str, later: str) -> None:
 def _artifact(root: Path, relative: str, *, label: str) -> Path:
     raw = Path(relative)
     if raw.is_absolute() or ".." in raw.parts:
-        raise ResultProductError(f"{label} must use a confined relative path: {relative!r}")
+        raise ResultProductError(
+            f"{label} must use a confined relative path: {relative!r}"
+        )
     path = root.joinpath(raw)
     current = root
     for part in raw.parts:
         current = current / part
         if current.is_symlink():
-            raise ResultProductError(f"{label} may not traverse a symlink: {relative!r}")
+            raise ResultProductError(
+                f"{label} may not traverse a symlink: {relative!r}"
+            )
     resolved = path.resolve()
     if root != resolved and root not in resolved.parents:
         raise ResultProductError(f"{label} escapes the run directory: {relative!r}")
@@ -72,6 +79,13 @@ def _effective_samples(metrics: dict) -> int | None:
         if isinstance(count, int):
             values.append(count)
     return sum(values) if values else None
+
+
+def _check_scope(*documents: dict) -> None:
+    for key in ("run_mode", "sample_limit"):
+        values = [document[key] for document in documents if key in document]
+        for value in values[1:]:
+            _same(key, value, values[0])
 
 
 def inspect_run_product(run_dir: str | Path, schemas) -> dict:
@@ -99,6 +113,8 @@ def inspect_run_product(run_dir: str | Path, schemas) -> dict:
     _same("run_config.run_id", run_config["run_id"], terminal["run_id"])
     _same("run_config.started_at", run_config["started_at"], terminal["started_at"])
     _same("run_config.timezone", run_config["timezone"], terminal["timezone"])
+
+    _check_scope(run_config, terminal)
 
     runtime_path = root / FINAL_PRODUCT_FILES["runtime_versions"]
     if outcome == "success" and not runtime_path.is_file():
@@ -129,11 +145,17 @@ def inspect_run_product(run_dir: str | Path, schemas) -> dict:
     if outcome == "failed" and not failure_path.is_file():
         raise ResultProductError("failed run must contain failure.json")
     if result_path.exists() != metrics_path.exists():
-        raise ResultProductError("result.json and metrics.json must be published together")
+        raise ResultProductError(
+            "result.json and metrics.json must be published together"
+        )
     if outcome == "success" and not result_path.is_file():
-        raise ResultProductError("successful run must contain result.json and metrics.json")
+        raise ResultProductError(
+            "successful run must contain result.json and metrics.json"
+        )
     if performance_path.is_file() and not result_path.is_file():
-        raise ResultProductError("performance.json requires result.json and metrics.json")
+        raise ResultProductError(
+            "performance.json requires result.json and metrics.json"
+        )
 
     failure = None
     if failure_path.is_file():
@@ -185,6 +207,7 @@ def inspect_run_product(run_dir: str | Path, schemas) -> dict:
             _artifact(root, artifact["path"], label=f"sample artifact {index}")
             artifact_count += 1
         metadata = result.get("metadata") or {}
+        _check_scope(run_config, terminal, metrics, metadata)
         for key in ("started_at", "timezone"):
             if key in metadata:
                 _same(f"metadata.{key}", metadata[key], terminal[key])
@@ -205,9 +228,7 @@ def inspect_run_product(run_dir: str | Path, schemas) -> dict:
             try:
                 validate_performance_values(performance)
             except ValueError as exc:
-                raise ResultProductError(
-                    f"invalid performance product: {exc}"
-                ) from exc
+                raise ResultProductError(f"invalid performance product: {exc}") from exc
             _not_after(
                 "evaluation start",
                 terminal["started_at"],

@@ -8,7 +8,11 @@ from typing import TYPE_CHECKING
 from model_evaluation.core.errors import ProcessError
 from model_evaluation.core.process.procfs import (
     proc_group_members as _proc_group_members,
+)
+from model_evaluation.core.process.procfs import (
     proc_group_snapshot as _proc_group_snapshot,
+)
+from model_evaluation.core.process.procfs import (
     proc_pgid as _proc_pgid,
 )
 
@@ -38,7 +42,9 @@ def group_alive(pgid: int | None) -> bool:
     return True
 
 
-def direct_stop(proc: subprocess.Popen, *, grace_seconds: float, kill_seconds: float) -> None:
+def direct_stop(
+    proc: subprocess.Popen, *, grace_seconds: float, kill_seconds: float
+) -> None:
     if proc.poll() is not None:
         return
     try:
@@ -57,9 +63,8 @@ def direct_stop(proc: subprocess.Popen, *, grace_seconds: float, kill_seconds: f
     try:
         proc.wait(timeout=kill_seconds)
     except subprocess.TimeoutExpired as exc:
-        raise ProcessError(
-            f"process did not terminate: pid={proc.pid}"
-        ) from exc
+        raise ProcessError(f"process did not terminate: pid={proc.pid}") from exc
+
 
 def stop_with_report(
     manager,
@@ -212,7 +217,9 @@ def stop_with_report(
         final_ownership = "ambiguous"
     report["ownership"]["final"] = final_ownership
     if report["fallback"]["result"] != "error":
-        report["fallback"]["result"] = "ownership_ambiguous" if final_ownership == "ambiguous" else "timeout"
+        report["fallback"]["result"] = (
+            "ownership_ambiguous" if final_ownership == "ambiguous" else "timeout"
+        )
     # Keep the ownership record for conservative stale recovery.  Do not
     # close output handles while an owned/ambiguous group may still write.
     return report

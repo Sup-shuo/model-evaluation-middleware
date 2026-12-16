@@ -3,9 +3,14 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
-from model_evaluation.core.errors import CleanupCriticalError, ModelEvalError, ProcessError
+from model_evaluation.core.errors import (
+    CleanupCriticalError,
+    ModelEvalError,
+    ProcessError,
+)
 from model_evaluation.core.files import atomic_json
 from model_evaluation.core.results import iso_now, plan_timezone
+from model_evaluation.core.run_mode import plan_scope
 
 
 def _cleanup_report(mode: str | None, failure: BaseException | None) -> dict:
@@ -120,6 +125,7 @@ def finalize_run(
         terminal = {
             "schema_version": "1.0",
             "run_id": run_id,
+            **plan_scope(plan),
             "outcome": "success" if failure is None else "failed",
             "started_at": started_at,
             "finished_at": iso_now(plan),

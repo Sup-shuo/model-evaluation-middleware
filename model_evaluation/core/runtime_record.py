@@ -80,5 +80,7 @@ def version_text(value: object) -> str | None:
     return lines[-1][:500] if lines else None
 
 
-def save_runtime_versions(run_dir: Path, value: dict, *, redact: Callable[[object], object]) -> None:
+def save_runtime_versions(
+    run_dir: Path, value: dict, *, redact: Callable[[object], object]
+) -> None:
     atomic_json(run_dir / "config" / "runtime_versions.json", redact(value))

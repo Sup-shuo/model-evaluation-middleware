@@ -9,18 +9,33 @@ tamper-proof evidence system.
 
 1. Create a focused branch and keep machine-private paths, credentials, model
    weights, caches and result directories out of the change.
-2. Add or update JSON Schema before changing a public object.
-3. Put vendor/framework behavior in an Adapter, not in Core conditionals.
-4. Add tests for the success path and at least one actionable failure path.
-5. Run:
+2. Review each change before committing. Check that it addresses the project's
+   evaluation workflow, keeps inference and evaluation independent, and puts
+   vendor-specific behavior in the relevant Adapter. Update JSON Schema for
+   public object changes and check the affected success and failure paths.
+3. Keep each commit focused on one independently reviewable change. State its
+   main purpose in the commit message and include the corresponding code,
+   tests, and documentation. Keep debugging files and temporary outputs out
+   of the commit.
+4. Run the same checks as CI:
 
 ```bash
 python -m pip install -r requirements.txt
+python -m pip install pre-commit==4.5.1
+pre-commit run --all-files --show-diff-on-failure
+python scripts/check_public_tree.py
 python ./eval-manager schema-check
 python tests/static_contract_check.py
 python -m unittest discover -s tests -p 'test_*.py'
 python scripts/build_release.py
 ```
+
+Use `pre-commit install` to run the hooks automatically before local commits.
+If a hook edits a file, review the diff and rerun the checks before committing.
+
+Run the full suite on Linux with procfs mounted. Tests that exercise real
+managed processes are skipped on other platforms: process ownership and
+cleanup require Linux procfs identities.
 
 For a third-party Adapter, prefer a separate Python distribution with the
 `model_evaluation.adapters` entry point. Use `eval-manager adapter-check <root>`

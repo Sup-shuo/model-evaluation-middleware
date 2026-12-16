@@ -25,7 +25,10 @@ def compile_deployment(
     runtime_families: list[str] | None,
 ) -> dict[str, Any]:
     backend_type = str(backend["type"])
-    params = _deep_merge(_backend_default_parameters(backend_client), copy.deepcopy(backend.get("parameters") or {}))
+    params = _deep_merge(
+        _backend_default_parameters(backend_client),
+        copy.deepcopy(backend.get("parameters") or {}),
+    )
     if backend.get("executable"):
         # Backend executables are workload commands.  Keep an unqualified
         # command unqualified so the selected EnvironmentProvider can
@@ -47,13 +50,19 @@ def compile_deployment(
     location_cfg = _adapter_user_config(backend_client).get("model_location") or {}
     if location_cfg:
         if not isinstance(location_cfg, dict):
-            raise ConfigError(f"backend adapter {backend_type!r} user_config.model_location 必须是 object")
+            raise ConfigError(
+                f"backend adapter {backend_type!r} user_config.model_location 必须是 object"
+            )
         modes = [str(x) for x in (location_cfg.get("modes") or [])]
         if mode in modes:
             location: dict[str, Any] = {}
-            root_value = backend.get("model_root") or (system.get("models") or {}).get("root")
+            root_value = backend.get("model_root") or (system.get("models") or {}).get(
+                "root"
+            )
             if root_value is not None:
-                location["root"] = _absolute(str(root_value), "models.root/backend.model_root")
+                location["root"] = _absolute(
+                    str(root_value), "models.root/backend.model_root"
+                )
             elif bool(location_cfg.get("requires_root")):
                 raise ConfigError(
                     f"backend profile {backend_type!r} 的 {mode} 模式需要本地模型根目录；"
@@ -72,6 +81,7 @@ def compile_deployment(
     if mode in {"external", "attached"} and not deployment.get("endpoint"):
         raise ConfigError("external/attached backend profile 必须配置 endpoint")
     return deployment
+
 
 def compile_evaluation(
     evaluation_id: str,

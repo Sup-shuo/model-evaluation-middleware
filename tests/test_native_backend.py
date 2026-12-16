@@ -14,7 +14,9 @@ from model_evaluation.adapters.backend.tinyllava import impl as tinyllava_impl
 from model_evaluation.adapters.backend.tinyllava import preflight as tinyllava_preflight
 from model_evaluation.adapters.backend.tinyllava.driver import TinyLlavaDriver
 from model_evaluation.adapters.backend.transformers import impl as transformers_impl
-from model_evaluation.adapters.backend.transformers import preflight as transformers_preflight
+from model_evaluation.adapters.backend.transformers import (
+    preflight as transformers_preflight,
+)
 from model_evaluation.adapters.backend.transformers.driver import (
     TransformersCausalLMDriver,
 )
@@ -330,9 +332,7 @@ class NativeBackendTests(unittest.TestCase):
     def test_tinyllava_generation_parameters_are_strictly_typed(self):
         driver = TinyLlavaDriver({})
         self.assertEqual(
-            driver._parameters(
-                {"max_tokens": 8, "num_beams": 2, "temperature": 0}
-            ),
+            driver._parameters({"max_tokens": 8, "num_beams": 2, "temperature": 0}),
             {"max_new_tokens": 8, "num_beams": 2, "temperature": 0.0},
         )
         for invalid in (

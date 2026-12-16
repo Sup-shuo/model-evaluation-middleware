@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Task-aware lm-eval preflight executed in the selected evaluator environment."""
+
 from __future__ import annotations
 
 import argparse
@@ -19,7 +20,9 @@ def _failure_code(exc: BaseException) -> str:
     message = "\n".join(chain).lower()
     if isinstance(exc, (ModuleNotFoundError, ImportError)):
         return "EVALUATOR_DEPENDENCY_MISSING"
-    if isinstance(exc, KeyError) and ("registered task" in message or "valid yaml" in message):
+    if isinstance(exc, KeyError) and (
+        "registered task" in message or "valid yaml" in message
+    ):
         return "EVALUATION_TASK_UNAVAILABLE"
     offline_markers = (
         "offlinemodeisenabled",
@@ -57,7 +60,14 @@ def _run(payload: dict) -> dict:
             except importlib.metadata.PackageNotFoundError:
                 continue
     versions: dict[str, str] = {}
-    for distribution in ("lm_eval", "lm-eval", "torch", "transformers", "datasets", "numpy"):
+    for distribution in (
+        "lm_eval",
+        "lm-eval",
+        "torch",
+        "transformers",
+        "datasets",
+        "numpy",
+    ):
         try:
             versions[distribution] = importlib.metadata.version(distribution)
         except importlib.metadata.PackageNotFoundError:
@@ -76,7 +86,9 @@ def _run(payload: dict) -> dict:
     tasks = loaded.get("tasks") or {}
     groups = loaded.get("groups") or {}
     if not tasks:
-        raise RuntimeError(f"lm-eval task/group {task_id!r} resolved without any leaf tasks")
+        raise RuntimeError(
+            f"lm-eval task/group {task_id!r} resolved without any leaf tasks"
+        )
     facts.update(
         {
             "scope": "task_and_data",

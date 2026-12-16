@@ -1,0 +1,49 @@
+{
+  "$id": "instructblip_native.user_parameters.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "port": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65535
+    },
+    "dtype": {
+      "enum": [
+        "float16",
+        "bfloat16",
+        "float32"
+      ]
+    },
+    "language_model": {
+      "enum": ["decoder_only", "t5"]
+    },
+    "qformer_overflow": {
+      "const": "balanced_options_at_native_limit"
+    },
+    "generation_eos": {
+      "const": "processor_eos"
+    },
+    "api_model_name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "dependency_probe_timeout_seconds": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "model_probe_timeout_seconds": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "ready_timeout_seconds": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "shutdown_timeout_seconds": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    }
+  }
+}

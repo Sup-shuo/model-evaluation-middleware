@@ -74,7 +74,7 @@ commands. `doctor` and `plan` perform live checks; only `validate` above is
 a no-probe compile check. `--smoke` limits each task to one sample for that
 invocation; omit it for the full suite. `evaluate` starts real inference.
 Successful runs use the standard
-`results/<run-id>/` layout.
+`results/<platform>/<original-model>/<run-id>/` layout.
 
 The examples use metadata-only framework provenance and migration model
 provenance so placeholders need no invented revision locks. For a pinned

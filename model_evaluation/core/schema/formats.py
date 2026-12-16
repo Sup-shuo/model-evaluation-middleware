@@ -5,7 +5,6 @@ from urllib.parse import urlsplit
 
 from jsonschema import FormatChecker
 
-
 _URI_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*\Z")
 
 

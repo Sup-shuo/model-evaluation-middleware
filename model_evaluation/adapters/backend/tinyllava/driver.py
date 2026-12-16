@@ -8,7 +8,6 @@ from urllib.parse import urlparse
 
 from model_evaluation.sdk.native_backend import NativeDriver, NativeDriverError
 
-
 _DTYPE_NAMES = {
     "bfloat16": "bfloat16",
     "float16": "float16",
@@ -187,9 +186,7 @@ class TinyLlavaDriver(NativeDriver):
                 "media.video": False,
                 "output.grounding": False,
             },
-            "context_length": int(
-                self.configuration.get("max_model_len") or 4096
-            ),
+            "context_length": int(self.configuration.get("max_model_len") or 4096),
             "metadata": {
                 "backend": "tinyllava",
                 "chat_mode": "single_turn_image",
@@ -266,11 +263,7 @@ class TinyLlavaDriver(NativeDriver):
                 continue
             if part_type == "image_url":
                 image_url = part.get("image_url")
-                url = (
-                    image_url.get("url")
-                    if isinstance(image_url, dict)
-                    else image_url
-                )
+                url = image_url.get("url") if isinstance(image_url, dict) else image_url
                 if isinstance(url, str) and url:
                     images.append(url)
                     continue
@@ -380,12 +373,8 @@ class TinyLlavaDriver(NativeDriver):
                 status=500,
             )
         text, duration = result
-        prompt_tokens = len(
-            self.tokenizer.encode(prompt, add_special_tokens=False)
-        )
-        completion_tokens = len(
-            self.tokenizer.encode(text, add_special_tokens=False)
-        )
+        prompt_tokens = len(self.tokenizer.encode(prompt, add_special_tokens=False))
+        completion_tokens = len(self.tokenizer.encode(text, add_special_tokens=False))
         return {
             "text": text,
             "finish_reason": "stop",
@@ -398,9 +387,7 @@ class TinyLlavaDriver(NativeDriver):
         return list(self.tokenizer.encode(text, add_special_tokens=False))
 
     def detokenize(self, tokens: list[int]) -> str:
-        return str(
-            self.tokenizer.decode(tokens, skip_special_tokens=False)
-        )
+        return str(self.tokenizer.decode(tokens, skip_special_tokens=False))
 
     def close(self) -> None:
         self.model = None

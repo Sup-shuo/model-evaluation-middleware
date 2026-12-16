@@ -30,13 +30,17 @@ def proc_sid(pid: int) -> int | None:
 def linux_boot_id() -> str | None:
     """Return the current Linux boot identity used to scope ownership records."""
     try:
-        value = Path("/proc/sys/kernel/random/boot_id").read_text(encoding="utf-8").strip()
+        value = (
+            Path("/proc/sys/kernel/random/boot_id").read_text(encoding="utf-8").strip()
+        )
         return value or None
     except OSError:
         return None
 
 
-def proc_group_snapshot(pgid: int | None) -> tuple[dict[int, int], dict[int, int], bool]:
+def proc_group_snapshot(
+    pgid: int | None,
+) -> tuple[dict[int, int], dict[int, int], bool]:
     """Return live members, zombies and snapshot completeness for one group."""
     if pgid is None:
         return {}, {}, True

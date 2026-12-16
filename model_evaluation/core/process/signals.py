@@ -25,7 +25,11 @@ def orchestration_signal_guard():
         raise exc
 
     def _term(signum, _frame):
-        _once(OrchestrationInterruptedError(f"orchestration interrupted by signal {signum}"))
+        _once(
+            OrchestrationInterruptedError(
+                f"orchestration interrupted by signal {signum}"
+            )
+        )
 
     def _int(signum, _frame):
         _once(KeyboardInterrupt())

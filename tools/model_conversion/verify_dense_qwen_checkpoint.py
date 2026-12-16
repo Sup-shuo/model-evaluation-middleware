@@ -24,6 +24,7 @@ importlib.util.find_spec = _verification_find_spec
 
 import torch
 from accelerate import init_empty_weights
+
 try:
     from compressed_tensors.compressors.pack_quantized.base import (
         PackedQuantizationCompressor,
@@ -71,7 +72,9 @@ if Qwen3_5Config is not None and Qwen3_5ForConditionalGeneration is not None:
 def decompress_weight(module_state, scheme):
     if _CT_DECOMPRESS_API == "state_dict_classmethod":
         return PackedQuantizationCompressor.decompress(module_state, scheme)["weight"]
-    return PackedQuantizationCompressor().decompress_weight(module_state, scheme.weights)
+    return PackedQuantizationCompressor().decompress_weight(
+        module_state, scheme.weights
+    )
 
 
 def load_json(path: Path):
@@ -174,8 +177,8 @@ def main():
     del meta_model
     if set(target_shapes) != set(output_locations):
         raise RuntimeError(
-            f"target/output key mismatch: missing={len(set(target_shapes)-set(output_locations))} "
-            f"unexpected={len(set(output_locations)-set(target_shapes))}"
+            f"target/output key mismatch: missing={len(set(target_shapes) - set(output_locations))} "
+            f"unexpected={len(set(output_locations) - set(target_shapes))}"
         )
     metadata_errors = [
         key
@@ -234,7 +237,9 @@ def main():
             raise RuntimeError(f"value mismatch {key}: max_abs={delta}")
         del output, reference
         if position % 100 == 0:
-            print(f"independent_equivalence {position}/{len(target_shapes)}", flush=True)
+            print(
+                f"independent_equivalence {position}/{len(target_shapes)}", flush=True
+            )
 
     reloaded, loading_info = model_class.from_pretrained(
         derived,
@@ -245,13 +250,22 @@ def main():
     )
     load_errors = {
         field: loading_info.get(field) or []
-        for field in ("missing_keys", "unexpected_keys", "mismatched_keys", "error_msgs")
+        for field in (
+            "missing_keys",
+            "unexpected_keys",
+            "mismatched_keys",
+            "error_msgs",
+        )
     }
     if any(load_errors.values()):
         raise RuntimeError(f"clean reload errors: {load_errors}")
     parameter_count = sum(parameter.numel() for parameter in reloaded.parameters())
-    parameter_dtypes = sorted({str(parameter.dtype) for parameter in reloaded.parameters()})
-    if parameter_count != args.expected_parameters or parameter_dtypes != ["torch.bfloat16"]:
+    parameter_dtypes = sorted(
+        {str(parameter.dtype) for parameter in reloaded.parameters()}
+    )
+    if parameter_count != args.expected_parameters or parameter_dtypes != [
+        "torch.bfloat16"
+    ]:
         raise RuntimeError(
             f"reload mismatch: parameters={parameter_count}, dtypes={parameter_dtypes}"
         )

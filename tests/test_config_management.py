@@ -6,18 +6,20 @@ from argparse import Namespace
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
-
-import yaml
 from unittest.mock import patch
 
+import yaml
+
+from model_evaluation.commands.configuration import handle_config_command
 from model_evaluation.core.app import Application
-from model_evaluation.core.config.catalog import resolve_config_reference, scan_config_catalog
+from model_evaluation.core.config.catalog import (
+    resolve_config_reference,
+    scan_config_catalog,
+)
 from model_evaluation.core.config.migration import migrate_document, migrate_entries
-from model_evaluation.core.files import atomic_text as real_atomic_text
 from model_evaluation.core.config.model_catalog import resolve_model_entries
 from model_evaluation.core.errors import ConfigError
-from model_evaluation.commands.configuration import handle_config_command
-
+from model_evaluation.core.files import atomic_text as real_atomic_text
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE_ROOT = ROOT / "model_evaluation"
@@ -37,11 +39,15 @@ class ConfigManagementTests(unittest.TestCase):
             _write(system, {"schema_version": "1.3"})
             _write(evaluation, {"schema_version": "1.3"})
             self.assertEqual(
-                resolve_config_reference(project, "lab/mlu", catalog_dir="systems").resolve(),
+                resolve_config_reference(
+                    project, "lab/mlu", catalog_dir="systems"
+                ).resolve(),
                 system.resolve(),
             )
             self.assertEqual(
-                resolve_config_reference(project, "bbh/smoke", catalog_dir="evaluations").resolve(),
+                resolve_config_reference(
+                    project, "bbh/smoke", catalog_dir="evaluations"
+                ).resolve(),
                 evaluation.resolve(),
             )
             with self.assertRaises(ValueError):
@@ -55,7 +61,10 @@ class ConfigManagementTests(unittest.TestCase):
                 {"schema_version": "1.0", "id": "qwen-small"},
             )
             entries = scan_config_catalog(project, "model")
-            self.assertEqual([(entry.kind, entry.reference) for entry in entries], [("model", "qwen-small")])
+            self.assertEqual(
+                [(entry.kind, entry.reference) for entry in entries],
+                [("model", "qwen-small")],
+            )
 
     def test_catalog_ignores_metadata_directories_at_every_depth(self):
         with tempfile.TemporaryDirectory() as td:
@@ -97,7 +106,9 @@ class ConfigManagementTests(unittest.TestCase):
                     "source": {"type": "local", "ref": "Qwen/Small"},
                 },
             )
-            evaluation_path = project / "config" / "evaluations" / "teams" / "smoke.yaml"
+            evaluation_path = (
+                project / "config" / "evaluations" / "teams" / "smoke.yaml"
+            )
             _write(evaluation_path, {"schema_version": "1.3"})
             rows, catalog_root, enabled = resolve_model_entries(
                 Application(PACKAGE_ROOT, ROOT),
@@ -126,9 +137,15 @@ class ConfigManagementTests(unittest.TestCase):
         )
         self.assertTrue(changed)
         self.assertEqual(migrated["schema_version"], "1.3")
-        self.assertEqual(migrated["backend"], {"profile": "vllm", "parameters": {"seed": 1}})
-        self.assertEqual(migrated["evaluator"], {"profile": "lm_eval", "parameters": {"limit": 1}})
-        Application(PACKAGE_ROOT, ROOT).matrix_schemas.validate("user_evaluation", migrated)
+        self.assertEqual(
+            migrated["backend"], {"profile": "vllm", "parameters": {"seed": 1}}
+        )
+        self.assertEqual(
+            migrated["evaluator"], {"profile": "lm_eval", "parameters": {"limit": 1}}
+        )
+        Application(PACKAGE_ROOT, ROOT).matrix_schemas.validate(
+            "user_evaluation", migrated
+        )
 
     def test_evaluation_12_migration_preserves_explicit_legacy_profile_selection(self):
         document = {
@@ -149,7 +166,11 @@ class ConfigManagementTests(unittest.TestCase):
             "schema_version": "1.2",
             "system": {"name": "host"},
             "profiles": {
-                "defaults": {"hardware": "gpu", "backend": "vllm", "evaluator": "lm_eval"},
+                "defaults": {
+                    "hardware": "gpu",
+                    "backend": "vllm",
+                    "evaluator": "lm_eval",
+                },
                 "hardware": {},
                 "backend": {},
                 "evaluator": {},
@@ -171,7 +192,9 @@ class ConfigManagementTests(unittest.TestCase):
                 {
                     "schema_version": "1.2",
                     "system": {"name": "legacy"},
-                    "profiles": {"defaults": {"backend": "vllm", "evaluator": "lm_eval"}},
+                    "profiles": {
+                        "defaults": {"backend": "vllm", "evaluator": "lm_eval"}
+                    },
                     "paths": {"cache": "/tmp/cache"},
                 },
             )
@@ -212,7 +235,9 @@ class ConfigManagementTests(unittest.TestCase):
             }
             _write(first, document)
             _write(second, document)
-            before = {path: path.read_text(encoding="utf-8") for path in (first, second)}
+            before = {
+                path: path.read_text(encoding="utf-8") for path in (first, second)
+            }
             entries = scan_config_catalog(project, "system")
             calls = 0
 
@@ -223,10 +248,13 @@ class ConfigManagementTests(unittest.TestCase):
                     raise OSError("simulated write failure")
                 real_atomic_text(path, text)
 
-            with patch(
-                "model_evaluation.core.config.migration.atomic_text",
-                side_effect=flaky_write,
-            ), self.assertRaisesRegex(ConfigError, "rolled back"):
+            with (
+                patch(
+                    "model_evaluation.core.config.migration.atomic_text",
+                    side_effect=flaky_write,
+                ),
+                self.assertRaisesRegex(ConfigError, "rolled back"),
+            ):
                 migrate_entries(entries, write=True)
 
             for path in (first, second):
@@ -273,11 +301,14 @@ class ConfigManagementTests(unittest.TestCase):
                     raise OSError("simulated chmod failure")
                 return real_chmod(target, mode)
 
-            with patch(
-                "model_evaluation.core.config.migration.Path.chmod",
-                autospec=True,
-                side_effect=flaky_chmod,
-            ), self.assertRaisesRegex(ConfigError, "rolled back"):
+            with (
+                patch(
+                    "model_evaluation.core.config.migration.Path.chmod",
+                    autospec=True,
+                    side_effect=flaky_chmod,
+                ),
+                self.assertRaisesRegex(ConfigError, "rolled back"),
+            ):
                 migrate_entries([entry], write=True)
 
             self.assertEqual(path.read_text(encoding="utf-8"), before)

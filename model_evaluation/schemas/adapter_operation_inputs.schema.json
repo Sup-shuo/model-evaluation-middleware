@@ -3,6 +3,9 @@
     "backend_plan_preflight": {
       "additionalProperties": false,
       "properties": {
+        "answer_protocol": {"type": "string"},
+        "thinking_mode": {"enum": ["required"]},
+        "input_modality": {"type": "string"},
         "deployment": {
           "$ref": "deployment_profile.schema.json"
         },
@@ -31,6 +34,9 @@
     "backend_plan_start": {
       "additionalProperties": false,
       "properties": {
+        "answer_protocol": {"type": "string"},
+        "thinking_mode": {"enum": ["required"]},
+        "input_modality": {"type": "string"},
         "deployment": {
           "$ref": "deployment_profile.schema.json"
         },
@@ -158,6 +164,18 @@
       "required": [
         "attach"
       ],
+      "type": "object"
+    },
+    "backend_check_inputs": {
+      "additionalProperties": false,
+      "properties": {
+        "answer_protocol": {"type": "string"},
+        "thinking_mode": {"enum": ["required"]},
+        "deployment": {"$ref": "deployment_profile.schema.json"},
+        "input_modality": {"type": "string"},
+        "model": {"$ref": "model_spec.schema.json"}
+      },
+      "required": ["model", "deployment"],
       "type": "object"
     },
     "backend_requirements": {
@@ -432,6 +450,9 @@
     "evaluator_normalize": {
       "additionalProperties": false,
       "properties": {
+        "service": {
+          "$ref": "service_descriptor.schema.json"
+        },
         "raw_result_root": {
           "type": "string"
         },

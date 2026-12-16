@@ -13,7 +13,6 @@ from model_evaluation.core.matrix_export import (
     export_execution_plans,
 )
 
-
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -58,7 +57,10 @@ def _resource_matrix_plan(weights: list[int]) -> dict:
                         "model": {"experiment_id": f"model-{index}"},
                         "benchmark": {"id": "bbh"},
                         "platform": {
-                            "device": {"adapter": "nvidia", "devices": list(range(count))},
+                            "device": {
+                                "adapter": "nvidia",
+                                "devices": list(range(count)),
+                            },
                             "runtime": {"adapter": "cuda"},
                         },
                         "deployment": {
@@ -66,7 +68,7 @@ def _resource_matrix_plan(weights: list[int]) -> dict:
                             "management": {"mode": "managed"},
                         },
                         "evaluation": {"framework": {"adapter": "lm_eval"}},
-                    }
+                    },
                 },
             }
         )
@@ -103,11 +105,15 @@ class MatrixExportTests(unittest.TestCase):
             for index, child in enumerate(plan["plans"], 1):
                 path = output / "plans" / f"{index:06d}-{child['plan_id']}.json"
                 self.assertEqual(json.loads(path.read_text(encoding="utf-8")), child)
-            self.assertEqual(len(list((output / "jobs").glob("*.json"))), len(plan["plans"]))
+            self.assertEqual(
+                len(list((output / "jobs").glob("*.json"))), len(plan["plans"])
+            )
             with self.assertRaisesRegex(ConfigError, "already exists"):
                 export_execution_plans(plan, output, shards=2, schemas=self.schemas)
 
-    def test_resource_balanced_export_uses_logical_requirements_without_device_ids(self):
+    def test_resource_balanced_export_uses_logical_requirements_without_device_ids(
+        self,
+    ):
         plan = _resource_matrix_plan([4, 3, 2, 1])
         jobs = build_scheduler_jobs(plan)
         for job in jobs:
@@ -161,9 +167,9 @@ class MatrixExportTests(unittest.TestCase):
 
     def test_export_treats_evaluator_as_part_of_execution_compatibility(self):
         plan = _resource_matrix_plan([1, 1])
-        plan["plans"][1]["resolved"]["specs"]["evaluation"]["framework"][
-            "adapter"
-        ] = "evalscope"
+        plan["plans"][1]["resolved"]["specs"]["evaluation"]["framework"]["adapter"] = (
+            "evalscope"
+        )
         _, shards = build_execution_export(
             plan,
             shards=2,
@@ -192,9 +198,7 @@ class MatrixExportTests(unittest.TestCase):
             strategy="round_robin",
         )
         environment_ids = [
-            shard["requirements"]["execution_compatibility"][
-                "evaluator_environment"
-            ]
+            shard["requirements"]["execution_compatibility"]["evaluator_environment"]
             for shard in shards
         ]
         self.assertEqual(len(set(environment_ids)), 2)

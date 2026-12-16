@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """EvalScope dependency probe executed in the selected evaluator environment."""
+
 from __future__ import annotations
 
 import argparse
@@ -9,6 +10,13 @@ import platform
 import shutil
 import sys
 from pathlib import Path
+
+if __package__:
+    from .arrow_cache import ArrowCacheError, check_dataset_cache
+    from .mmstar_cli import native_runtime
+else:
+    from arrow_cache import ArrowCacheError, check_dataset_cache
+    from mmstar_cli import native_runtime
 
 
 def _distribution_version() -> str | None:
@@ -40,8 +48,11 @@ def _run(payload: dict) -> dict:
         raise RuntimeError(
             f"EvalScope version mismatch: expected {expected}, got {version or 'unknown'}"
         )
+    if payload.get("mmstar_answer_protocol"):
+        native_runtime(version)
     return {
         "framework": "evalscope",
+        "arrow_cache": check_dataset_cache(payload),
         "framework_version": version,
         "framework_file": getattr(evalscope, "__file__", None) or "evalscope",
         "configured_executable": str(payload.get("executable") or "evalscope"),
@@ -67,7 +78,9 @@ def main() -> None:
         returncode = 0
     except Exception as exc:
         code = (
-            "EVALUATOR_DEPENDENCY_MISSING"
+            exc.code
+            if isinstance(exc, ArrowCacheError)
+            else "EVALUATOR_DEPENDENCY_MISSING"
             if isinstance(exc, (ModuleNotFoundError, ImportError, FileNotFoundError))
             else "EVALUATOR_VERSION_MISMATCH"
             if "version mismatch" in str(exc).lower()
@@ -79,7 +92,9 @@ def main() -> None:
             "error": {
                 "code": code,
                 "message": str(exc) or type(exc).__name__,
-                "details": {"exception_type": type(exc).__name__},
+                "details": exc.details
+                if isinstance(exc, ArrowCacheError)
+                else {"exception_type": type(exc).__name__},
             },
         }
         returncode = 2

@@ -74,27 +74,50 @@ def compile_user_config(
     if backend.get("executable") is not None:
         executable = str(backend.get("executable") or "").strip()
         if not executable:
-            raise ConfigError(f"system.profiles.backend.{backend_profile_id}.executable 不能为空")
-        if "executable" in backend_profile_parameters and backend_profile_parameters["executable"] != executable:
+            raise ConfigError(
+                f"system.profiles.backend.{backend_profile_id}.executable 不能为空"
+            )
+        if (
+            "executable" in backend_profile_parameters
+            and backend_profile_parameters["executable"] != executable
+        ):
             raise ConfigError(
                 f"system.profiles.backend.{backend_profile_id}.executable 与 parameters.executable 同时配置且值不一致"
             )
         backend_profile_parameters["executable"] = executable
     backend_client = _validate_adapter_user_parameters(
-        app, "backend", backend_type, backend_profile_parameters,
+        app,
+        "backend",
+        backend_type,
+        backend_profile_parameters,
         f"system.profiles.backend.{backend_profile_id}.parameters",
     )
-    backend_run_parameters = copy.deepcopy((evaluation.get("backend") or {}).get("parameters") or {})
+    backend_run_parameters = copy.deepcopy(
+        (evaluation.get("backend") or {}).get("parameters") or {}
+    )
     _validate_adapter_user_parameters(
-        app, "backend", backend_type, backend_run_parameters, "evaluation.backend.parameters",
+        app,
+        "backend",
+        backend_type,
+        backend_run_parameters,
+        "evaluation.backend.parameters",
     )
     evaluator_client = _validate_adapter_user_parameters(
-        app, "evaluator", evaluator_type, evaluator.get("parameters"),
+        app,
+        "evaluator",
+        evaluator_type,
+        evaluator.get("parameters"),
         f"system.profiles.evaluator.{evaluator_profile_id}.parameters",
     )
-    evaluator_run_parameters = copy.deepcopy((evaluation.get("evaluator") or {}).get("parameters") or {})
+    evaluator_run_parameters = copy.deepcopy(
+        (evaluation.get("evaluator") or {}).get("parameters") or {}
+    )
     _validate_adapter_user_parameters(
-        app, "evaluator", evaluator_type, evaluator_run_parameters, "evaluation.evaluator.parameters",
+        app,
+        "evaluator",
+        evaluator_type,
+        evaluator_run_parameters,
+        "evaluation.evaluator.parameters",
     )
 
     mode = _backend_mode(backend, backend_client)
@@ -105,36 +128,55 @@ def compile_user_config(
     runtime_type: str | None = None
     device_params: dict[str, Any] = {}
     runtime_params: dict[str, Any] = {}
-    runtime_families = _runtime_families(backend, mode=mode, backend_profile_id=backend_profile_id)
+    runtime_families = _runtime_families(
+        backend, mode=mode, backend_profile_id=backend_profile_id
+    )
 
     resources = evaluation.get("resources") or {}
     devices: list[str] | None = None
     if mode == "managed":
-        hardware_profile_id, hardware = _selected_profile(system, evaluation, "hardware")
+        hardware_profile_id, hardware = _selected_profile(
+            system, evaluation, "hardware"
+        )
         runtime = hardware["runtime"]
         device_type = str(hardware["type"])
         runtime_type = str(runtime["type"])
 
         device_params = copy.deepcopy(hardware.get("parameters") or {})
         if not isinstance(device_params, dict):
-            raise ConfigError(f"system.profiles.hardware.{hardware_profile_id}.parameters 必须是 object")
+            raise ConfigError(
+                f"system.profiles.hardware.{hardware_profile_id}.parameters 必须是 object"
+            )
         _validate_adapter_user_parameters(
-            app, "device", device_type, device_params,
+            app,
+            "device",
+            device_type,
+            device_params,
             f"system.profiles.hardware.{hardware_profile_id}.parameters",
         )
 
         runtime_params = copy.deepcopy(runtime.get("parameters") or {})
         if not isinstance(runtime_params, dict):
-            raise ConfigError(f"system.profiles.hardware.{hardware_profile_id}.runtime.parameters 必须是 object")
+            raise ConfigError(
+                f"system.profiles.hardware.{hardware_profile_id}.runtime.parameters 必须是 object"
+            )
         _merge_ergonomic_parameter(
-            runtime_params, "root", runtime.get("root"),
-            label=f"system.profiles.hardware.{hardware_profile_id}.runtime.root", absolute=True,
+            runtime_params,
+            "root",
+            runtime.get("root"),
+            label=f"system.profiles.hardware.{hardware_profile_id}.runtime.root",
+            absolute=True,
         )
         _validate_adapter_user_parameters(
-            app, "runtime", runtime_type, runtime_params,
+            app,
+            "runtime",
+            runtime_type,
+            runtime_params,
             f"system.profiles.hardware.{hardware_profile_id}.runtime.parameters",
         )
-        _validate_runtime_compatibility(runtime_type, runtime_families, backend_profile_id=backend_profile_id)
+        _validate_runtime_compatibility(
+            runtime_type, runtime_families, backend_profile_id=backend_profile_id
+        )
 
         # Physical device identity is machine-owned. Evaluation may select
         # and reorder only devices exposed by the selected Hardware profile.
@@ -161,31 +203,51 @@ def compile_user_config(
             devices = [str(value) for value in system_devices]
     else:
         if (evaluation.get("profiles") or {}).get("hardware") is not None:
-            raise ConfigError("external/attached backend 不使用本地 Hardware profile；请删除 evaluation.profiles.hardware")
+            raise ConfigError(
+                "external/attached backend 不使用本地 Hardware profile；请删除 evaluation.profiles.hardware"
+            )
         if resources.get("devices") is not None:
             raise ConfigError("external/attached backend 不使用本地 resources.devices")
         if backend.get("environment") is not None:
-            raise ConfigError("external/attached backend 不启动本地 Backend，因此不能配置 backend.environment")
+            raise ConfigError(
+                "external/attached backend 不启动本地 Backend，因此不能配置 backend.environment"
+            )
 
     environment_overrides = evaluation.get("environments") or {}
-    evaluator_env_value = environment_overrides.get("evaluator", evaluator.get("environment"))
+    evaluator_env_value = environment_overrides.get(
+        "evaluator", evaluator.get("environment")
+    )
     eval_env, eval_env_params = _environment(
-        app, evaluator_env_value, system=system,
-        label="evaluation.environments.evaluator" if "evaluator" in environment_overrides else f"system.profiles.evaluator.{evaluator_profile_id}.environment",
+        app,
+        evaluator_env_value,
+        system=system,
+        label="evaluation.environments.evaluator"
+        if "evaluator" in environment_overrides
+        else f"system.profiles.evaluator.{evaluator_profile_id}.environment",
     )
 
     backend_env: dict[str, str] | None = None
     backend_env_params: dict[str, Any] = {}
     if mode == "managed":
-        backend_env_value = environment_overrides.get("backend", backend.get("environment"))
+        backend_env_value = environment_overrides.get(
+            "backend", backend.get("environment")
+        )
         backend_env, backend_env_params = _environment(
-            app, backend_env_value, system=system,
-            label="evaluation.environments.backend" if "backend" in environment_overrides else f"system.profiles.backend.{backend_profile_id}.environment",
+            app,
+            backend_env_value,
+            system=system,
+            label="evaluation.environments.backend"
+            if "backend" in environment_overrides
+            else f"system.profiles.backend.{backend_profile_id}.environment",
         )
     elif "backend" in environment_overrides:
-        raise ConfigError("external/attached backend 不启动本地 Backend，因此不能配置 evaluation.environments.backend")
+        raise ConfigError(
+            "external/attached backend 不启动本地 Backend，因此不能配置 evaluation.environments.backend"
+        )
 
-    platform_key = hardware_profile_id if hardware_profile_id is not None else "evaluation-only"
+    platform_key = (
+        hardware_profile_id if hardware_profile_id is not None else "evaluation-only"
+    )
     platform_id = _slug(f"{system_name}:{platform_key}", "user-platform")
     deployment_id = _slug(f"{backend_profile_id}:{backend_type}", "user-backend")
     evaluation_id = _slug(f"{evaluator_profile_id}:{evaluator_type}", "user-evaluator")
@@ -217,7 +279,13 @@ def compile_user_config(
         "metadata": metadata,
     }
     if mode == "managed":
-        assert hardware is not None and runtime is not None and device_type is not None and runtime_type is not None and backend_env is not None
+        assert (
+            hardware is not None
+            and runtime is not None
+            and device_type is not None
+            and runtime_type is not None
+            and backend_env is not None
+        )
         device_sel: dict[str, Any] = {"adapter": device_type}
         if devices is not None:
             device_sel["devices"] = devices
@@ -231,16 +299,22 @@ def compile_user_config(
         backend_env_sel: dict[str, Any] = copy.deepcopy(backend_env)
         if backend_env_params:
             backend_env_sel["parameters"] = backend_env_params
-        platform.update({
-            "device": device_sel,
-            "runtime": runtime_sel,
-            "backend_environment": backend_env_sel,
-        })
+        platform.update(
+            {
+                "device": device_sel,
+                "runtime": runtime_sel,
+                "backend_environment": backend_env_sel,
+            }
+        )
     specs.register("platform", platform)
 
     deployment = compile_deployment(
-        deployment_id, backend, system, backend_client,
-        mode=mode, runtime_families=runtime_families,
+        deployment_id,
+        backend,
+        system,
+        backend_client,
+        mode=mode,
+        runtime_families=runtime_families,
     )
     specs.register("deployment", deployment)
 
@@ -303,7 +377,10 @@ def compile_user_config(
     )
     app.matrix_schemas.validate("matrix_spec", matrix)
 
-    selected_profiles = {"backend": backend_profile_id, "evaluator": evaluator_profile_id}
+    selected_profiles = {
+        "backend": backend_profile_id,
+        "evaluator": evaluator_profile_id,
+    }
     if hardware_profile_id is not None:
         selected_profiles["hardware"] = hardware_profile_id
     bundle = UserConfigBundle(

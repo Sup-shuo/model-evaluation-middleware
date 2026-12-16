@@ -15,7 +15,9 @@ def atomic_json(path: str | Path, obj: object) -> None:
     fd, temporary = tempfile.mkstemp(prefix=f"{target.name}.tmp.", dir=target.parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            stream.write(json_dumps_strict(obj, ensure_ascii=False, indent=2, sort_keys=True))
+            stream.write(
+                json_dumps_strict(obj, ensure_ascii=False, indent=2, sort_keys=True)
+            )
             stream.write("\n")
             stream.flush()
             os.fsync(stream.fileno())

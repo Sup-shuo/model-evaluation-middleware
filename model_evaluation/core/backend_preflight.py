@@ -37,7 +37,9 @@ def _blocked_probe(declared: dict) -> dict:
     }
 
 
-def _execute_probe(orchestrator, declared: dict, platform_spec: dict, resolved_platform: dict) -> dict:
+def _execute_probe(
+    orchestrator, declared: dict, platform_spec: dict, resolved_platform: dict
+) -> dict:
     started = time.monotonic()
     process = copy.deepcopy(declared["process"])
     process.setdefault("metadata", {}).update(
@@ -120,7 +122,9 @@ def run_backend_preflight(
         if dependency_blocked and declared["phase"] == "model_compatibility":
             row = _blocked_probe(declared)
         else:
-            row = _execute_probe(orchestrator, declared, platform_spec, resolved_platform)
+            row = _execute_probe(
+                orchestrator, declared, platform_spec, resolved_platform
+            )
         rows.append(row)
         dependency_blocked = dependency_blocked or (
             row["required"]
@@ -137,7 +141,8 @@ def run_backend_preflight(
             (resolved_platform.get("backend_environment") or {}).get("identity") or ""
         ),
         "executable_root": str(
-            (resolved_platform.get("backend_environment") or {}).get("executable_root") or ""
+            (resolved_platform.get("backend_environment") or {}).get("executable_root")
+            or ""
         ),
     }
     orchestrator.schemas.validate("preflight_report", report)

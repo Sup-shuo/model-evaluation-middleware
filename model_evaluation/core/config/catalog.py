@@ -9,7 +9,6 @@ from model_evaluation.core.config.documents import (
     yaml_document_paths,
 )
 
-
 CONFIG_KINDS = ("system", "model", "evaluation")
 _CATALOG_DIRS = {
     "system": "systems",
@@ -22,7 +21,9 @@ _ROOT_FILES = {
 }
 
 
-def iter_config_paths(project_root: str | Path, kind: str | None = None) -> Iterable[tuple[str, Path]]:
+def iter_config_paths(
+    project_root: str | Path, kind: str | None = None
+) -> Iterable[tuple[str, Path]]:
     base = Path(project_root).resolve() / "config"
     kinds = (kind,) if kind else CONFIG_KINDS
     for current in kinds:
@@ -57,13 +58,24 @@ class ConfigEntry:
     error: str | None = None
 
 
-def scan_config_catalog(project_root: str | Path, kind: str | None = None) -> list[ConfigEntry]:
+def scan_config_catalog(
+    project_root: str | Path, kind: str | None = None
+) -> list[ConfigEntry]:
     root = Path(project_root).resolve()
     entries: list[ConfigEntry] = []
     for current, path in iter_config_paths(root, kind):
         reference = _relative_reference(root, current, path)
         if path.is_symlink():
-            entries.append(ConfigEntry(current, reference, path, None, None, "symbolic links are not accepted"))
+            entries.append(
+                ConfigEntry(
+                    current,
+                    reference,
+                    path,
+                    None,
+                    None,
+                    "symbolic links are not accepted",
+                )
+            )
             continue
         try:
             value = load_yaml_document(path)
@@ -74,7 +86,9 @@ def scan_config_catalog(project_root: str | Path, kind: str | None = None) -> li
                     current,
                     reference,
                     path,
-                    str(value.get("schema_version")) if value.get("schema_version") is not None else None,
+                    str(value.get("schema_version"))
+                    if value.get("schema_version") is not None
+                    else None,
                     value,
                 )
             )
@@ -102,11 +116,15 @@ def resolve_config_reference(
     if any(part in {"", ".", ".."} for part in raw.parts):
         raise ValueError(f"invalid/path-escaping user config id: {value!r}")
     root = (project / "config" / catalog_dir).resolve()
-    candidates = [(root / raw).with_suffix(extension).resolve() for extension in (".yaml", ".yml")]
+    candidates = [
+        (root / raw).with_suffix(extension).resolve() for extension in (".yaml", ".yml")
+    ]
     confined = [path for path in candidates if path == root or root in path.parents]
     matches = [path for path in confined if path.is_file()]
     if len(matches) == 1:
         return matches[0]
     if len(matches) > 1:
-        raise ValueError(f"ambiguous user config id {str(value)!r} in config/{catalog_dir}")
+        raise ValueError(
+            f"ambiguous user config id {str(value)!r} in config/{catalog_dir}"
+        )
     return raw

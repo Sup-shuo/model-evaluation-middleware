@@ -5,7 +5,6 @@ import os
 import threading
 from pathlib import Path
 
-
 _TOKEN_FIELDS = ("prompt_tokens", "completion_tokens", "total_tokens")
 
 
@@ -61,14 +60,9 @@ class UsageAccumulator:
                 return
 
     def snapshot(self) -> dict:
-        complete = (
-            self._responses > 0
-            and self._responses == self._responses_with_usage
-        )
+        complete = self._responses > 0 and self._responses == self._responses_with_usage
         counts = (
-            dict(self._totals)
-            if complete
-            else {name: None for name in _TOKEN_FIELDS}
+            dict(self._totals) if complete else {name: None for name in _TOKEN_FIELDS}
         )
         return {
             "schema_version": "1.0",

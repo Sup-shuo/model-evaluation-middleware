@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import json
+import sys
 import tempfile
 import unittest
-import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -11,13 +11,20 @@ from types import SimpleNamespace
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from model_evaluation.core.matrix import MatrixExecutor
 from model_evaluation.core.batch_product import inspect_batch_product
 from model_evaluation.core.errors import ResultProductError
+from model_evaluation.core.matrix import MatrixExecutor
 from model_evaluation.core.matrix_config import MatrixSchemas
-from model_evaluation.core.result_relocation import ResultRelocationMap, load_result_relocation
+from model_evaluation.core.result_relocation import (
+    ResultRelocationMap,
+    load_result_relocation,
+)
 from model_evaluation.core.schema.validator import SchemaStore
-from tests.test_result_protocol import _write_reproduction_records
+
+try:
+    from test_result_protocol import _write_reproduction_records
+except ModuleNotFoundError:
+    from tests.test_result_protocol import _write_reproduction_records
 
 
 PLAN_ID = "plan-" + "1" * 24
@@ -37,7 +44,10 @@ def _plan(*, plan_id: str = PLAN_ID, timezone_name: str | None = None) -> dict:
         },
         "resolved": {
             "specs": {
-                "model": {"id": "model-runtime-id", "experiment_id": "model-catalog-entry"},
+                "model": {
+                    "id": "model-runtime-id",
+                    "experiment_id": "model-catalog-entry",
+                },
                 "platform": {"metadata": metadata},
                 "evaluation": {"framework": {"adapter": "lm_eval"}},
             }
@@ -46,9 +56,7 @@ def _plan(*, plan_id: str = PLAN_ID, timezone_name: str | None = None) -> dict:
 
 
 def _result(run_id: str) -> dict:
-    summary = {
-        "accuracy": {"value": 0.75, "stderr": 0.02, "higher_is_better": True}
-    }
+    summary = {"accuracy": {"value": 0.75, "stderr": 0.02, "higher_is_better": True}}
     return {
         "schema_version": "1.0",
         "run_id": run_id,
@@ -156,7 +164,9 @@ class BatchProductTests(unittest.TestCase):
             root = Path(td).resolve()
             run_dir = root / "run-new"
             _write_product(run_dir)
-            (run_dir / "SHA256SUMS").write_text("intentionally stale\n", encoding="utf-8")
+            (run_dir / "SHA256SUMS").write_text(
+                "intentionally stale\n", encoding="utf-8"
+            )
 
             ok, reason, result = _executor(root)._validate_success_record(
                 {"run_dir": str(run_dir), "result_path": str(run_dir / "result.json")},
@@ -194,16 +204,24 @@ class BatchProductTests(unittest.TestCase):
             old_run = old_root / run_dir.name
             _write_json(run_dir / "canonical_result.json", _result(run_dir.name))
             _write_json(run_dir / "terminal_record.json", {"outcome": "success"})
-            _write_json(run_dir / "config" / "execution_plan.json", {"plan_id": PLAN_ID})
+            _write_json(
+                run_dir / "config" / "execution_plan.json", {"plan_id": PLAN_ID}
+            )
             _write_json(
                 current / "RELOCATION.json",
-                {"schema_version": "1.0", "mappings": [{"old_root": str(old_root), "new_root": str(current)}]},
+                {
+                    "schema_version": "1.0",
+                    "mappings": [{"old_root": str(old_root), "new_root": str(current)}],
+                },
             )
             executor = _executor(current)
             executor.result_relocation = load_result_relocation(current)
 
             ok, reason, result = executor._validate_success_record(
-                {"run_dir": str(old_run), "canonical_result_path": str(old_run / "canonical_result.json")},
+                {
+                    "run_dir": str(old_run),
+                    "canonical_result_path": str(old_run / "canonical_result.json"),
+                },
                 _plan(),
             )
 
@@ -212,7 +230,9 @@ class BatchProductTests(unittest.TestCase):
 
     def test_batch_id_uses_system_timezone_and_collision_suffix(self) -> None:
         instant = datetime(2026, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
-        self.assertEqual(MatrixExecutor._batch_id({"plans": [_plan()]}, when=instant), "260101-0800")
+        self.assertEqual(
+            MatrixExecutor._batch_id({"plans": [_plan()]}, when=instant), "260101-0800"
+        )
         matrix = {"plans": [_plan(timezone_name="America/Los_Angeles")]}
         self.assertEqual(MatrixExecutor._batch_id(matrix, when=instant), "251231-1600")
 
@@ -223,7 +243,9 @@ class BatchProductTests(unittest.TestCase):
             allocated = executor._allocate_batch_dir(matrix, when=instant)
             self.assertEqual(allocated.name, "251231-1600-2")
 
-    def test_finalize_writes_only_lightweight_public_product_and_detail_tables(self) -> None:
+    def test_finalize_writes_only_lightweight_public_product_and_detail_tables(
+        self,
+    ) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td).resolve()
             run_dir = root / "run-new"
@@ -255,7 +277,13 @@ class BatchProductTests(unittest.TestCase):
                 batch_dir, matrix_plan, status, hard_stop=False, keep_going=False
             )
 
-            public = {"summary.json", "runs.json", "metrics.tsv", "group_metrics.tsv", "task_metrics.tsv"}
+            public = {
+                "summary.json",
+                "runs.json",
+                "metrics.tsv",
+                "group_metrics.tsv",
+                "task_metrics.tsv",
+            }
             self.assertTrue(all((batch_dir / name).is_file() for name in public))
             self.assertFalse((batch_dir / "SHA256SUMS").exists())
             self.assertFalse((batch_dir / "batch_terminal_record.json").exists())

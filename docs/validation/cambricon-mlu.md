@@ -27,7 +27,7 @@ identifiers. It documents product coverage, not trusted evidence.
 eval-manager validate --system-config <mlu-system> --evaluation-config <full-bbh>
 eval-manager doctor   --system-config <mlu-system> --evaluation-config <full-bbh>
 eval-manager run      --system-config <mlu-system> --evaluation-config <full-bbh>
-eval-manager inspect  results/<run-id>
+eval-manager inspect  "results/<platform>/<original-model>/<run-id>"
 ```
 
 Machine-specific paths and credentials are deliberately not published. A user

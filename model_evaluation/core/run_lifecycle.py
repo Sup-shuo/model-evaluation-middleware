@@ -6,7 +6,6 @@ from typing import Any
 
 from model_evaluation.core.errors import ProcessError
 
-
 ACTIVE_STATES = (
     "CREATED",
     "PLANNED",
@@ -110,7 +109,9 @@ class RunContext:
 
     @property
     def offline(self) -> bool:
-        return bool((self.plan["run_spec"].get("overrides") or {}).get("offline", False))
+        return bool(
+            (self.plan["run_spec"].get("overrides") or {}).get("offline", False)
+        )
 
 
 __all__ = [

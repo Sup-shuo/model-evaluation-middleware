@@ -6,9 +6,16 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[1]
-TOP_LEVEL_EXCLUDED = {".git", "results", "cache", "runtime", "build", "dist"}
+TOP_LEVEL_EXCLUDED = {
+    ".git",
+    ".ruff_cache",
+    "results",
+    "cache",
+    "runtime",
+    "build",
+    "dist",
+}
 TEXT_SUFFIXES = {
     "",
     ".cfg",
@@ -45,7 +52,10 @@ def allowed_match(label: str, line: str, start: int) -> bool:
     if label != "non-loopback IPv4":
         return False
     prefix = line[max(0, start - 48) : start]
-    return re.search(r"(?:version|runtime)[^0-9\n]{0,24}$", prefix, re.IGNORECASE) is not None
+    return (
+        re.search(r"(?:version|runtime)[^0-9\n]{0,24}$", prefix, re.IGNORECASE)
+        is not None
+    )
 
 
 def files() -> list[Path]:

@@ -136,7 +136,7 @@ Batch Result product.
 ```bash
 eval-manager result-check results/_batches/<batch-id>
 eval-manager inspect results/_batches/<batch-id>
-eval-manager result-check results/<run-id>
+eval-manager result-check "results/<platform>/<original-model>/<run-id>"
 ```
 
 A Batch check validates its summary, run index, three TSV projections, and every

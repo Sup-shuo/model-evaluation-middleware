@@ -23,8 +23,7 @@ def yaml_document_paths(root: str | Path) -> list[Path]:
     return sorted(
         path
         for path in {*catalog_root.rglob("*.yaml"), *catalog_root.rglob("*.yml")}
-        if path.is_file()
-        and not is_platform_metadata(path.relative_to(catalog_root))
+        if path.is_file() and not is_platform_metadata(path.relative_to(catalog_root))
     )
 
 

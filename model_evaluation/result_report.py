@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from model_evaluation.core.files import atomic_text
+from model_evaluation.core.run_mode import execution_scope
 
 
 def load_object(path: Path) -> dict[str, Any]:
@@ -65,14 +66,16 @@ def environment_lines(
     backend = versions.get("backend") or {}
     evaluator = versions.get("evaluator") or {}
     evaluator_facts = evaluator.get("facts") or {}
-    backend_parameters = ((run_config.get("backend") or {}).get("parameters") or {})
-    model_location = ((run_config.get("backend") or {}).get("model_location") or {})
+    backend_parameters = (run_config.get("backend") or {}).get("parameters") or {}
+    model_location = (run_config.get("backend") or {}).get("model_location") or {}
     cache_root = evaluator_facts.get("cache_root") or "N/A"
     port = backend_parameters.get("port", 8091)
-    project_root = run_dir.parent.parent
-    device_names = ", ".join(
-        str(item.get("name") or item.get("id")) for item in devices
-    ) or "N/A"
+    project_root = next(
+        (parent.parent for parent in run_dir.parents if parent.name == "results"), "N/A"
+    )
+    device_names = (
+        ", ".join(str(item.get("name") or item.get("id")) for item in devices) or "N/A"
+    )
     backend_version = next(
         (
             str(item.get("version"))
@@ -131,6 +134,7 @@ def render_lines(run_dir: Path) -> list[str]:
 
     lines = [
         f"Run:       {result.get('run_id', run_dir.name)}",
+        f"Mode:      {execution_scope(run_config)['run_mode']} (sample limit: {execution_scope(run_config)['sample_limit']})",
         f"Outcome:   {terminal.get('outcome', 'unknown')}",
         f"Model:     {result.get('model', metrics.get('model', 'N/A'))}",
         f"Benchmark: {result.get('benchmark', metrics.get('benchmark', 'N/A'))}",
@@ -158,7 +162,9 @@ def render_lines(run_dir: Path) -> list[str]:
                 str(row.get("num_fewshot", "N/A")),
                 metric_name,
                 metric_value(metric),
-                "N/A" if not isinstance(stderr, (int, float)) else f"{float(stderr):.6f}",
+                "N/A"
+                if not isinstance(stderr, (int, float))
+                else f"{float(stderr):.6f}",
                 str(sample_count.get("effective", "N/A")),
             )
         )
@@ -169,9 +175,11 @@ def render_lines(run_dir: Path) -> list[str]:
         widths = [max(width, len(value)) for width, value in zip(widths, row)]
 
     def table_row(values: tuple[str, ...]) -> str:
-        return "| " + " | ".join(
-            value.ljust(width) for value, width in zip(values, widths)
-        ) + " |"
+        return (
+            "| "
+            + " | ".join(value.ljust(width) for value, width in zip(values, widths))
+            + " |"
+        )
 
     separator = "+-" + "-+-".join("-" * width for width in widths) + "-+"
     lines.extend([separator, table_row(headers), separator])
@@ -182,7 +190,12 @@ def render_lines(run_dir: Path) -> list[str]:
     summary_name = sorted(summary)[0] if summary else "N/A"
     summary_metric = summary.get(summary_name) if summary else {}
     effective = sum(
-        int(((row if isinstance(row, dict) else {}).get("sample_count") or {}).get("effective") or 0)
+        int(
+            ((row if isinstance(row, dict) else {}).get("sample_count") or {}).get(
+                "effective"
+            )
+            or 0
+        )
         for row in tasks.values()
     )
     lines.extend(
@@ -198,13 +211,15 @@ def render_lines(run_dir: Path) -> list[str]:
 def svg_text(lines: list[str]) -> str:
     char_width = 8.2
     line_height = 19
-    width = max(960, int(max((len(line) for line in lines), default=1) * char_width + 48))
+    width = max(
+        960, int(max((len(line) for line in lines), default=1) * char_width + 48)
+    )
     height = max(240, len(lines) * line_height + 48)
     text = [
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
         f'viewBox="0 0 {width} {height}">',
         '<rect width="100%" height="100%" fill="#111827"/>',
-        '<style>text{font-family:Menlo,Consolas,monospace;font-size:14px;white-space:pre}</style>',
+        "<style>text{font-family:Menlo,Consolas,monospace;font-size:14px;white-space:pre}</style>",
     ]
     for index, line in enumerate(lines):
         color = "#86efac" if line.startswith("Summary:") else "#e5e7eb"
@@ -233,8 +248,12 @@ def write_run_report(run_dir: str | Path) -> dict[str, str]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("run_dir", type=Path)
-    parser.add_argument("--svg", type=Path, help="also save a terminal-like SVG snapshot")
-    parser.add_argument("--text", type=Path, help="also save the rendered plain-text report")
+    parser.add_argument(
+        "--svg", type=Path, help="also save a terminal-like SVG snapshot"
+    )
+    parser.add_argument(
+        "--text", type=Path, help="also save the rendered plain-text report"
+    )
     args = parser.parse_args(argv)
     lines = render_lines(args.run_dir)
     output = "\n".join(lines) + "\n"

@@ -8,8 +8,6 @@ Transformers, and only then renamed to the final directory.
 
 from __future__ import annotations
 
-from component_retention import component_retention
-
 import argparse
 import copy
 import gc
@@ -21,6 +19,8 @@ import sys
 import time
 from pathlib import Path
 from typing import Any
+
+from component_retention import component_retention
 
 _ORIGINAL_FIND_SPEC = importlib.util.find_spec
 
@@ -38,7 +38,6 @@ import torch
 from accelerate import init_empty_weights
 from safetensors import safe_open
 from transformers import Qwen3_5Config, Qwen3_5ForConditionalGeneration
-
 
 ARCHITECTURE = "Qwen3_5ForConditionalGeneration"
 AWQ_SUFFIXES = (".qweight", ".qzeros", ".scales", ".g_idx")
@@ -186,7 +185,9 @@ def source_value(
             read_tensor(locations, prefix + "qzeros"),
             read_tensor(locations, prefix + "scales"),
             group_size=group_size,
-        ).transpose(0, 1).contiguous(),
+        )
+        .transpose(0, 1)
+        .contiguous(),
         "dequantized",
     )
 
@@ -214,7 +215,9 @@ def main() -> int:
     started = time.time()
     source_config = load_json(source / "config.json")
     if source_config.get("architectures") != [ARCHITECTURE]:
-        raise RuntimeError(f"unsupported architecture: {source_config.get('architectures')}")
+        raise RuntimeError(
+            f"unsupported architecture: {source_config.get('architectures')}"
+        )
     quant = source_config.get("quantization_config") or {}
     expected = {
         "quant_method": "awq",
@@ -235,7 +238,11 @@ def main() -> int:
     if not packed_prefixes:
         raise RuntimeError("source has no AWQ qweight tensors")
     for prefix in packed_prefixes:
-        absent = [prefix + suffix for suffix in ("qzeros", "scales") if prefix + suffix not in locations]
+        absent = [
+            prefix + suffix
+            for suffix in ("qzeros", "scales")
+            if prefix + suffix not in locations
+        ]
         if absent:
             raise RuntimeError(f"AWQ module is incomplete: {absent}")
 
@@ -337,8 +344,8 @@ def main() -> int:
         output_locations, _ = validate_saved_index(temporary)
         if set(output_locations) != set(target_shapes):
             raise RuntimeError(
-                f"serialized key mismatch missing={len(set(target_shapes)-set(output_locations))} "
-                f"extra={len(set(output_locations)-set(target_shapes))}"
+                f"serialized key mismatch missing={len(set(target_shapes) - set(output_locations))} "
+                f"extra={len(set(output_locations) - set(target_shapes))}"
             )
         log(
             "save_index_ok",
@@ -358,7 +365,11 @@ def main() -> int:
             del reference, derived
             if position % 100 == 0:
                 log("equivalence_progress", checked=position, total=len(target_shapes))
-        log("full_source_equivalence_ok", direct=checked_direct, dequantized=checked_packed)
+        log(
+            "full_source_equivalence_ok",
+            direct=checked_direct,
+            dequantized=checked_packed,
+        )
 
         reloaded, reload_info = Qwen3_5ForConditionalGeneration.from_pretrained(
             temporary,
@@ -367,14 +378,23 @@ def main() -> int:
             low_cpu_mem_usage=True,
             output_loading_info=True,
         )
-        for field in ("missing_keys", "unexpected_keys", "mismatched_keys", "error_msgs"):
+        for field in (
+            "missing_keys",
+            "unexpected_keys",
+            "mismatched_keys",
+            "error_msgs",
+        ):
             if reload_info.get(field):
                 raise RuntimeError(f"clean reload {field}: {reload_info[field][:20]}")
         if getattr(reloaded.config, "quantization_config", None) is not None:
             raise RuntimeError("clean reload retained quantization metadata")
-        if any(parameter.dtype != torch.bfloat16 for parameter in reloaded.parameters()):
+        if any(
+            parameter.dtype != torch.bfloat16 for parameter in reloaded.parameters()
+        ):
             raise RuntimeError("clean reload has non-BF16 parameters")
-        reloaded_parameters = sum(parameter.numel() for parameter in reloaded.parameters())
+        reloaded_parameters = sum(
+            parameter.numel() for parameter in reloaded.parameters()
+        )
         if reloaded_parameters != target_parameters:
             raise RuntimeError(
                 f"parameter mismatch target={target_parameters} reload={reloaded_parameters}"

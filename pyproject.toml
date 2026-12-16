@@ -12,6 +12,46 @@ dependencies = ["jsonschema>=4.18,<5", "PyYAML>=6.0"]
 [project.scripts]
 eval-manager = "model_evaluation.cli:main"
 
+[tool.ruff]
+line-length = 88
+target-version = "py310"
+# Keep Ruff's default exclusions, but restrict the plain venv directory to the
+# project root. The nested environment/venv package is product source.
+exclude = [
+  ".bzr", ".direnv", ".eggs", ".git", ".git-rewrite", ".hg", ".mypy_cache",
+  ".nox", ".pants.d", ".pytype", ".ruff_cache", ".svn", ".tox", ".venv",
+  "__pypackages__", "_build", "buck-out", "dist", "node_modules", "venv/**",
+]
+
+[tool.ruff.lint]
+extend-select = ["I", "T100"]
+
+[tool.ruff.lint.per-file-ignores]
+# Direct source and Adapter entry points set the project import path first.
+"eval-manager" = ["E402"]
+"model_evaluation/adapters/*/*/invoke.py" = ["E402"]
+"model_evaluation/adapters/backend/tinyllava/runner.py" = ["E402"]
+"model_evaluation/adapters/backend/transformers/runner.py" = ["E402"]
+"scripts/print_result.py" = ["E402"]
+# Standalone checks and tests initialize the source import path before loading project modules.
+"tests/static_contract_check.py" = ["E402"]
+"tests/test_batch_product.py" = ["E402"]
+"tests/test_core.py" = ["E402"]
+"tests/test_metadata_only.py" = ["E402"]
+"tests/test_native_backend.py" = ["E402"]
+"tests/test_result_product.py" = ["E402"]
+"tests/test_result_publication.py" = ["E402"]
+"tests/test_result_summary.py" = ["E402"]
+"tests/test_user_config.py" = ["E402"]
+"tests/test_vllm_chat_readiness.py" = ["E402"]
+"tests/test_vllm_parallel_batch.py" = ["E402"]
+# Conversion tools isolate optional accelerator detection before importing model libraries.
+"tools/model_conversion/convert_awq_qwen_to_dense_bf16.py" = ["E402"]
+"tools/model_conversion/convert_ct_qwen_to_dense_bf16.py" = ["E402"]
+"tools/model_conversion/convert_ct_with_contract_bf16.py" = ["E402"]
+"tools/model_conversion/extract_qwen3vl_text_bf16.py" = ["E402"]
+"tools/model_conversion/verify_dense_qwen_checkpoint.py" = ["E402"]
+
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["model_evaluation*"]

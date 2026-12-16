@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import os
-from copy import deepcopy
 from collections.abc import Callable, Iterable
+from copy import deepcopy
 
 from model_evaluation.core.errors import ConfigError
 
 EMPTY_PATCH = {"set": {}, "unset": [], "prepend_path": {}, "append_path": {}}
+
 
 class EnvPatchMerger:
     """Merge environment patches with explicit scalar ownership.
@@ -16,6 +17,7 @@ class EnvPatchMerger:
     Orchestrator's deterministic add order. A variable cannot mix scalar and
     path-list ownership.
     """
+
     def __init__(self):
         self._patch = deepcopy(EMPTY_PATCH)
         self._scalar_owners: dict[str, tuple[str, object]] = {}
@@ -37,15 +39,21 @@ class EnvPatchMerger:
 
     def _claim_scalar(self, owner: str, key: str, value: object) -> None:
         if key in self._path_owners:
-            raise ConfigError(f"environment ownership conflict for {key}: path mutation vs scalar owner {owner}")
+            raise ConfigError(
+                f"environment ownership conflict for {key}: path mutation vs scalar owner {owner}"
+            )
         prev = self._scalar_owners.get(key)
         if prev and prev != (owner, value):
-            raise ConfigError(f"environment ownership conflict for {key}: {prev[0]} vs {owner}")
+            raise ConfigError(
+                f"environment ownership conflict for {key}: {prev[0]} vs {owner}"
+            )
         self._scalar_owners[key] = (owner, value)
 
     def _claim_path(self, owner: str, key: str, action: str) -> None:
         if key in self._scalar_owners:
-            raise ConfigError(f"environment ownership conflict for {key}: scalar mutation vs path owner {owner}")
+            raise ConfigError(
+                f"environment ownership conflict for {key}: scalar mutation vs path owner {owner}"
+            )
         self._path_owners.setdefault(key, []).append((owner, action))
 
     def result(self) -> dict:
@@ -62,7 +70,8 @@ def apply_env_patch(base: dict[str, str] | None, patch: dict | None) -> dict[str
     for key, values in (patch.get("prepend_path") or {}).items():
         existing = env.get(key, "")
         parts = [str(v) for v in values]
-        if existing: parts.append(existing)
+        if existing:
+            parts.append(existing)
         env[key] = os.pathsep.join(parts)
     for key, values in (patch.get("append_path") or {}).items():
         existing = env.get(key, "")
@@ -73,29 +82,48 @@ def apply_env_patch(base: dict[str, str] | None, patch: dict | None) -> dict[str
 
 def derive_env_patch_additions(before: dict | None, after: dict | None) -> dict:
     """Return only mutations added by a wrapper, rejecting rewrites of existing owners."""
-    before = before or {}; after = after or {}; out = deepcopy(EMPTY_PATCH)
+    before = before or {}
+    after = after or {}
+    out = deepcopy(EMPTY_PATCH)
     bset, aset = before.get("set") or {}, after.get("set") or {}
     for key, value in bset.items():
-        if aset.get(key) != value: raise ConfigError(f"environment provider rewrote already-owned set variable {key}")
+        if aset.get(key) != value:
+            raise ConfigError(
+                f"environment provider rewrote already-owned set variable {key}"
+            )
     out["set"] = {k: v for k, v in aset.items() if k not in bset}
     bunset, aunset = set(before.get("unset") or []), set(after.get("unset") or [])
-    if not bunset.issubset(aunset): raise ConfigError("environment provider removed an already-owned unset mutation")
+    if not bunset.issubset(aunset):
+        raise ConfigError(
+            "environment provider removed an already-owned unset mutation"
+        )
     out["unset"] = sorted(aunset - bunset)
     for action in ("prepend_path", "append_path"):
         bmap, amap = before.get(action) or {}, after.get(action) or {}
         for key, old_values in bmap.items():
             new_values = amap.get(key)
-            if new_values is None: raise ConfigError(f"environment provider removed already-owned {action} mutation for {key}")
+            if new_values is None:
+                raise ConfigError(
+                    f"environment provider removed already-owned {action} mutation for {key}"
+                )
             old_values, new_values = list(old_values), list(new_values)
             if action == "prepend_path":
-                if old_values and new_values[-len(old_values):] != old_values: raise ConfigError(f"environment provider rewrote already-owned prepend_path for {key}")
-                additions = new_values[:-len(old_values)] if old_values else new_values
+                if old_values and new_values[-len(old_values) :] != old_values:
+                    raise ConfigError(
+                        f"environment provider rewrote already-owned prepend_path for {key}"
+                    )
+                additions = new_values[: -len(old_values)] if old_values else new_values
             else:
-                if new_values[:len(old_values)] != old_values: raise ConfigError(f"environment provider rewrote already-owned append_path for {key}")
-                additions = new_values[len(old_values):]
-            if additions: out[action][key] = additions
+                if new_values[: len(old_values)] != old_values:
+                    raise ConfigError(
+                        f"environment provider rewrote already-owned append_path for {key}"
+                    )
+                additions = new_values[len(old_values) :]
+            if additions:
+                out[action][key] = additions
         for key, vals in amap.items():
-            if key not in bmap: out[action][key] = list(vals)
+            if key not in bmap:
+                out[action][key] = list(vals)
     return out
 
 

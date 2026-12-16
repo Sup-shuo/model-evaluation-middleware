@@ -9,7 +9,6 @@ parameters:
   temperature: 0.0
   top_p: 1.0
   top_k: 1
-  max_tokens: 512
   request_timeout: 300
   max_retries: 1
   preflight_timeout_seconds: 60

@@ -1,34 +1,59 @@
 from __future__ import annotations
 
-from pathlib import Path
-from typing import Any
 import copy
 import threading
+from pathlib import Path
+from typing import Any
+
+from model_evaluation.core.config.parsing import load_json_strict, load_yaml_strict
 from model_evaluation.core.errors import ConfigError
 from model_evaluation.core.schema.validator import SchemaStore
-from model_evaluation.core.config.parsing import load_json_strict, load_yaml_strict
 from model_evaluation.core.security import looks_secret_name
 
-_NON_SECRET_SUFFIXES=("_ref","_mode","_type","_name","_id","_url","_path","_root")
+_NON_SECRET_SUFFIXES = (
+    "_ref",
+    "_mode",
+    "_type",
+    "_name",
+    "_id",
+    "_url",
+    "_path",
+    "_root",
+)
+
 
 def _is_secret_ref(value: object) -> bool:
-    return isinstance(value,str) and value.startswith("secret://")
+    return isinstance(value, str) and value.startswith("secret://")
+
 
 def reject_inline_secrets(value: Any, path: str = "<root>") -> None:
     if isinstance(value, dict):
         for key, item in value.items():
-            key_l=str(key).lower(); child=f"{path}.{key}"
-            if looks_secret_name(key_l) and not isinstance(item,(dict,list)):
-                if not key_l.endswith(_NON_SECRET_SUFFIXES) and not _is_secret_ref(item):
-                    raise ConfigError(f"raw secret-like field is forbidden in persisted spec at {child}; use secret://...")
-            if looks_secret_name(key_l) and isinstance(item,list) and not all(_is_secret_ref(x) for x in item):
-                raise ConfigError(f"raw secret-like list is forbidden in persisted spec at {child}; use secret://...")
-            reject_inline_secrets(item,child)
+            key_l = str(key).lower()
+            child = f"{path}.{key}"
+            if looks_secret_name(key_l) and not isinstance(item, (dict, list)):
+                if not key_l.endswith(_NON_SECRET_SUFFIXES) and not _is_secret_ref(
+                    item
+                ):
+                    raise ConfigError(
+                        f"raw secret-like field is forbidden in persisted spec at {child}; use secret://..."
+                    )
+            if (
+                looks_secret_name(key_l)
+                and isinstance(item, list)
+                and not all(_is_secret_ref(x) for x in item)
+            ):
+                raise ConfigError(
+                    f"raw secret-like list is forbidden in persisted spec at {child}; use secret://..."
+                )
+            reject_inline_secrets(item, child)
     elif isinstance(value, list):
-        for idx,item in enumerate(value): reject_inline_secrets(item,f"{path}[{idx}]")
+        for idx, item in enumerate(value):
+            reject_inline_secrets(item, f"{path}[{idx}]")
+
 
 # Backward-compatible internal alias.
-_reject_inline_secrets=reject_inline_secrets
+_reject_inline_secrets = reject_inline_secrets
 
 
 def _apply_spec_defaults(kind: str, obj: dict[str, Any]) -> dict[str, Any]:
@@ -39,6 +64,7 @@ def _apply_spec_defaults(kind: str, obj: dict[str, Any]) -> dict[str, Any]:
     """
     return obj
 
+
 SPEC_DIRS = {
     "model": ("models", "model_spec"),
     "platform": ("platforms", "platform_profile"),
@@ -48,6 +74,7 @@ SPEC_DIRS = {
     "run": ("runs", "run_spec"),
 }
 
+
 class SpecRepository:
     def __init__(self, root: str | Path, schemas: SchemaStore):
         self.root = Path(root).resolve()
@@ -55,7 +82,9 @@ class SpecRepository:
         self._overlays: dict[tuple[str, str], dict[str, Any]] = {}
         self._overlay_lock = threading.RLock()
 
-    def register(self, kind: str, obj: dict[str, Any], *, replace: bool = True) -> dict[str, Any]:
+    def register(
+        self, kind: str, obj: dict[str, Any], *, replace: bool = True
+    ) -> dict[str, Any]:
         """Register an in-memory generated spec without touching the shipped spec tree.
 
         User-facing configuration is translated into these overlays; Planner and
@@ -63,10 +92,12 @@ class SpecRepository:
         """
         value = self._validated_overlay(kind, obj)
         spec_id = value["id"]
-        key=(kind,spec_id)
+        key = (kind, spec_id)
         with self._overlay_lock:
             if key in self._overlays and not replace:
-                raise ConfigError(f"generated {kind} spec already registered: {spec_id}")
+                raise ConfigError(
+                    f"generated {kind} spec already registered: {spec_id}"
+                )
             overlays = dict(self._overlays)
             overlays[key] = copy.deepcopy(value)
             self._overlays = overlays
@@ -144,7 +175,7 @@ class SpecRepository:
             raise ConfigError(f"failed to parse spec {path}: {exc}") from exc
         if not isinstance(obj, dict):
             raise ConfigError(f"spec must be an object: {path}")
-        _reject_inline_secrets(obj,str(path))
+        _reject_inline_secrets(obj, str(path))
         return obj
 
     def load_path(self, kind: str, path: str | Path) -> dict:
@@ -160,11 +191,15 @@ class SpecRepository:
             raise ConfigError(f"unknown spec kind: {kind}")
         dirname, schema = SPEC_DIRS[kind]
         with self._overlay_lock:
-            overlay=copy.deepcopy(self._overlays.get((kind,spec_id)))
+            overlay = copy.deepcopy(self._overlays.get((kind, spec_id)))
         if overlay is not None:
             return overlay
         base = (self.root / dirname).resolve()
-        if not spec_id or any(part in {"", ".", ".."} for part in Path(spec_id).parts) or Path(spec_id).is_absolute():
+        if (
+            not spec_id
+            or any(part in {"", ".", ".."} for part in Path(spec_id).parts)
+            or Path(spec_id).is_absolute()
+        ):
             raise ConfigError(f"invalid/path-escaping {kind} spec id: {spec_id!r}")
         matches: list[Path] = []
         for ext in (".yaml", ".yml", ".json"):
@@ -174,11 +209,15 @@ class SpecRepository:
             if p.is_file():
                 matches.append(p)
         if len(matches) != 1:
-            raise ConfigError(f"expected exactly one {kind} spec for {spec_id!r}, found {len(matches)}")
+            raise ConfigError(
+                f"expected exactly one {kind} spec for {spec_id!r}, found {len(matches)}"
+            )
         obj = _apply_spec_defaults(kind, self._read(matches[0]))
         self.schemas.validate(schema, obj)
         if obj.get("id") != spec_id and kind != "run":
-            raise ConfigError(f"{kind} spec filename/reference {spec_id!r} disagrees with id {obj.get('id')!r}")
+            raise ConfigError(
+                f"{kind} spec filename/reference {spec_id!r} disagrees with id {obj.get('id')!r}"
+            )
         return obj
 
     def resolve_run(self, run_or_path: str) -> dict:

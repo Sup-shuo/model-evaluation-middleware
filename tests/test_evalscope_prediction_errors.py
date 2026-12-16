@@ -6,7 +6,9 @@ import unittest
 from pathlib import Path
 
 from model_evaluation.adapters.evaluator.evalscope import impl
-from model_evaluation.adapters.evaluator.evalscope.predictions import validate_predictions
+from model_evaluation.adapters.evaluator.evalscope.predictions import (
+    validate_predictions,
+)
 from model_evaluation.sdk.runtime import AdapterError
 
 
@@ -21,7 +23,9 @@ class EvalScopePredictionErrorTests(unittest.TestCase):
 
     def test_context_error_is_not_a_wrong_answer(self):
         with self.assertRaisesRegex(AdapterError, "model_length"):
-            self.check_output({"choices": [{"stop_reason": "model_length"}], "error": None})
+            self.check_output(
+                {"choices": [{"stop_reason": "model_length"}], "error": None}
+            )
 
     def test_explicit_generation_error_is_rejected(self):
         with self.assertRaisesRegex(AdapterError, "connection failed"):
@@ -33,7 +37,9 @@ class EvalScopePredictionErrorTests(unittest.TestCase):
     def test_incorrect_or_empty_answer_is_not_an_infrastructure_error(self):
         for text in ("Input length exceeds model context", "", "ANSWER: B"):
             with self.subTest(text=text):
-                self.check_output({"choices": [{"stop_reason": "stop", "message": {"content": text}}]})
+                self.check_output(
+                    {"choices": [{"stop_reason": "stop", "message": {"content": text}}]}
+                )
 
     def test_legacy_predictions_and_missing_predictions_remain_supported(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -58,10 +64,18 @@ class EvalScopePredictionErrorTests(unittest.TestCase):
             root = Path(directory)
             report = root / "reports" / "fixture.json"
             report.parent.mkdir()
-            report.write_text(json.dumps({"metric_name": "mean_acc", "score": 0.9, "num": 1}))
+            report.write_text(
+                json.dumps({"metric_name": "mean_acc", "score": 0.9, "num": 1})
+            )
             prediction = root / "predictions" / "fixture.jsonl"
             prediction.parent.mkdir()
-            prediction.write_text(json.dumps({"model_output": {
-                "choices": [{"stop_reason": "model_length"}]}}) + "\n")
+            prediction.write_text(
+                json.dumps(
+                    {"model_output": {"choices": [{"stop_reason": "model_length"}]}}
+                )
+                + "\n"
+            )
             with self.assertRaisesRegex(AdapterError, "generation failure"):
-                impl.normalize({"raw_result_root": str(root), "task": {"task_id": "fixture"}}, {})
+                impl.normalize(
+                    {"raw_result_root": str(root), "task": {"task_id": "fixture"}}, {}
+                )

@@ -59,11 +59,13 @@ def migrate_document(
 
     legacy_profiles = copy.deepcopy(profiles)
     selected_backend = _profile(
-        legacy_profiles.pop("backend", None), backend_profile,
+        legacy_profiles.pop("backend", None),
+        backend_profile,
         label="evaluation backend profile",
     )
     selected_evaluator = _profile(
-        legacy_profiles.pop("evaluator", None), evaluator_profile,
+        legacy_profiles.pop("evaluator", None),
+        evaluator_profile,
         label="evaluation evaluator profile",
     )
     if legacy_profiles:
@@ -73,7 +75,9 @@ def migrate_document(
 
     backend_parameters = migrated.get("backend") or {}
     evaluator_parameters = migrated.get("evaluator") or {}
-    if not isinstance(backend_parameters, dict) or not isinstance(evaluator_parameters, dict):
+    if not isinstance(backend_parameters, dict) or not isinstance(
+        evaluator_parameters, dict
+    ):
         raise ConfigError("evaluation backend/evaluator parameters must be objects")
     migrated["backend"] = {"profile": selected_backend}
     migrated["evaluator"] = {"profile": selected_evaluator}
@@ -167,5 +171,7 @@ def migrate_entries(
             except Exception as rollback_exc:
                 rollback_errors.append(f"{path}: {rollback_exc}")
         detail = f"; rollback failures: {rollback_errors}" if rollback_errors else ""
-        raise ConfigError(f"configuration migration write failed and was rolled back: {exc}{detail}") from exc
+        raise ConfigError(
+            f"configuration migration write failed and was rolled back: {exc}{detail}"
+        ) from exc
     return [row for _, _, _, row in prepared]

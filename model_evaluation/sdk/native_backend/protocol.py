@@ -5,7 +5,6 @@ from typing import Any
 
 from .driver import NativeDriverError
 
-
 _CAPABILITY_KEYS = {
     "generation",
     "chat",
@@ -129,8 +128,6 @@ def normalize_generation_result(value: object) -> dict[str, Any]:
         performance: dict[str, Any] = {"duration_seconds": numeric_duration}
         output_tokens = usage.get("completion_tokens")
         if output_tokens is not None and numeric_duration > 0:
-            performance["output_tokens_per_second"] = (
-                output_tokens / numeric_duration
-            )
+            performance["output_tokens_per_second"] = output_tokens / numeric_duration
         result["performance"] = performance
     return result

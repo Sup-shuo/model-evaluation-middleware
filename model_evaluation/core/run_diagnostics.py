@@ -45,7 +45,9 @@ def append_core_error(
     """Append a bounded diagnostic without replacing the primary failure."""
     path = run_dir / "logs" / "core_error.log"
     try:
-        rendered = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+        rendered = "".join(
+            traceback.format_exception(type(exc), exc, exc.__traceback__)
+        )
         rendered = redact_text(rendered, redaction_values)
         with path.open("a", encoding="utf-8") as handle:
             handle.write(f"[{timestamp}] stage={stage}\n")

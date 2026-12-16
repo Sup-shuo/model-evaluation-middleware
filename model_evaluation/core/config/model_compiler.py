@@ -46,7 +46,9 @@ def _model_devices(
     return copy.deepcopy(available_devices[:count])
 
 
-def _backend_parameters(app, row: dict[str, Any], *, backend_type: str, label: str) -> dict[str, Any]:
+def _backend_parameters(
+    app, row: dict[str, Any], *, backend_type: str, label: str
+) -> dict[str, Any]:
     if "backends" in row:
         value = copy.deepcopy((row.get("backends") or {}).get(backend_type) or {})
         parameter_label = f"{label}.backends.{backend_type}"
@@ -144,7 +146,11 @@ def compile_models(
         model_id = slug(experiment_id, "user-model")
         default_source_type = "local" if deployment.get("model_location") else "other"
         source = {
-            "type": str((source_value or {}).get("type") or row.get("source_type") or default_source_type),
+            "type": str(
+                (source_value or {}).get("type")
+                or row.get("source_type")
+                or default_source_type
+            ),
             "ref": ref,
         }
         revision = (source_value or {}).get("revision", row.get("revision"))
@@ -154,7 +160,9 @@ def compile_models(
             "schema_version": "1.0",
             "id": model_id,
             "source": source,
-            "provenance": copy.deepcopy(row.get("provenance") or {"policy": "migration"}),
+            "provenance": copy.deepcopy(
+                row.get("provenance") or {"policy": "migration"}
+            ),
             "experiment_id": experiment_id,
             "label": label,
             "metadata": copy.deepcopy(row.get("metadata") or {}),
@@ -206,7 +214,9 @@ def compile_models(
                 row["model_location"]
             )
         if mode in {"external", "attached"}:
-            patch.setdefault("deployment", {}).setdefault("endpoint", {})["model_id"] = ref
+            patch.setdefault("deployment", {}).setdefault("endpoint", {})[
+                "model_id"
+            ] = ref
 
         model_environments = row.get("environments") or {}
         if "backend" in model_environments:
@@ -214,14 +224,18 @@ def compile_models(
                 raise ConfigError(
                     f"evaluation.models[{experiment_id}].environments.backend 仅适用于 managed backend"
                 )
-            patch.setdefault("platform", {})["backend_environment"] = environment_selection(
-                model_environments["backend"],
-                f"evaluation.models[{experiment_id}].environments.backend",
+            patch.setdefault("platform", {})["backend_environment"] = (
+                environment_selection(
+                    model_environments["backend"],
+                    f"evaluation.models[{experiment_id}].environments.backend",
+                )
             )
         if "evaluator" in model_environments:
-            patch.setdefault("platform", {})["evaluation_environment"] = environment_selection(
-                model_environments["evaluator"],
-                f"evaluation.models[{experiment_id}].environments.evaluator",
+            patch.setdefault("platform", {})["evaluation_environment"] = (
+                environment_selection(
+                    model_environments["evaluator"],
+                    f"evaluation.models[{experiment_id}].environments.evaluator",
+                )
             )
         if patch:
             overrides[model_id] = patch

@@ -33,7 +33,8 @@ to make the CLI import successfully.
 eval-manager demo --render-summary
 ```
 
-The Mock demo uses CPU, a virtual Dataset, and Reference Backend/Evaluator. A
+Run the Mock demo on Linux with procfs mounted. It uses CPU, a virtual Dataset,
+and Reference Backend/Evaluator. A
 successful result confirms installation, planning, execution, publication, and
 result validation without claiming hardware or model quality.
 
@@ -224,9 +225,9 @@ command.
 Then validate the final product:
 
 ```bash
-eval-manager result-check results/<run-id>
-eval-manager inspect results/<run-id>
-eval-manager inspect results/<run-id> --format json
+eval-manager result-check "results/<platform>/<original-model>/<run-id>"
+eval-manager inspect "results/<platform>/<original-model>/<run-id>"
+eval-manager inspect "results/<platform>/<original-model>/<run-id>" --format json
 ```
 
 The `result-summary.txt` and `result-summary.svg` files project saved data; they

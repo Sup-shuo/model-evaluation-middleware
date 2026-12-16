@@ -9,6 +9,7 @@ change model algorithms.
 |---|---|---|---|
 | vLLM | [vllm-project/vllm](https://github.com/vllm-project/vllm) | Managed | Real E2E on NVIDIA, MLU, MetaX, Moore Threads S5000, and Ascend 910B stacks listed in the compatibility matrix |
 | Transformers | [huggingface/transformers](https://github.com/huggingface/transformers) | Managed | Contract + loopback protocol smoke |
+| InstructBLIP | [huggingface/transformers](https://github.com/huggingface/transformers) | Managed | Native checkpoint and MMStar request contract |
 | TinyLLaVA family | Checkpoint-embedded official `model.chat` code | Managed | Contract + loopback protocol smoke |
 | Generic OpenAI-compatible service | External service | External | Contract-tested |
 | Ollama | [ollama/ollama](https://github.com/ollama/ollama) | Managed | Contract-tested |
@@ -60,14 +61,68 @@ Machine capacity and service settings belong to System. Stable checkpoint
 loading requirements such as `dtype`, `max_model_len`, or
 `trust_remote_code` belong under the selected namespace in Model.
 
+Managed vLLM supports `tensor_parallel_size` (TP) and `data_parallel_size`
+(DP, default 1). With DP enabled, set TP explicitly and assign at least
+`TP × DP` devices to that model. The Adapter checks the device requirement and
+passes the sizes to `vllm serve`; set DP through `data_parallel_size`, not
+`extra_args`. Use a vLLM build that supports DP on the selected Runtime.
+See [per-model device counts and parallelism](../configuration/evaluation.md#device-pool-and-per-model-count).
+
+For image inputs, check the largest image alongside the prompt and generation
+budget. `max_model_len` bounds the total sequence length. Some vLLM builds
+also use the scheduler's per-step token budget to size the image encoder
+cache. For example, if a single image requires 6,868 tokens and the encoder
+cache holds 5,776, set `backends.vllm.max_num_batched_tokens: 8192` for that
+model and check the cache size in the startup log. Use
+`models[].overrides.backend.max_num_batched_tokens` for a dataset-specific
+value. The preflight checks the resolved scheduler budget and the service
+receives the same value. Omit this option to use the installed engine's
+default. Existing `extra_args` entries for this option remain supported.
+Declare the budget only once.
+
+For a native Mistral checkpoint, set `backends.vllm.checkpoint_format: mistral`
+in its Model catalog entry. For an Evaluation-specific override, set
+`models[].overrides.backend.checkpoint_format: mistral` on that model. This
+route expects `params.json`, a Tekken tokenizer, and a single
+`consolidated.safetensors` file. Image-text checkpoints must also include
+their native vision and projector inputs. The adapter selects the Mistral
+config, tokenizer, and loader in both `doctor` and `vllm serve`.
+
+Leave `checkpoint_format` unset for ordinary Hugging Face checkpoints.
+For a prequantized BitsAndBytes model, set
+`backends.vllm.load_format: bitsandbytes` in Model. This requires
+`quantization_config.quant_method` to identify a BitsAndBytes checkpoint.
+The other explicit options are `safetensors` and `pt` (files ending in `.pt`).
+An existing `extra_args: ["--load-format", "bitsandbytes"]` also works, but
+an Evaluation override replaces the entire list. Prefer the dedicated
+field and use only one form. The probe fails
+if the installed engine cannot accept it. The Mistral route selects its own
+loader. Random dummy weights are unsuitable for checkpoint evaluation.
+
+For an NVIDIA ModelOpt NVFP4 checkpoint, keep the catalog's
+`quantization: modelopt` declaration. vLLM can select its
+`modelopt_fp4` loader when checkpoint metadata declares
+`quant_method: modelopt` and `quant_algo: NVFP4`. A different algorithm
+or a missing algorithm fails this loader check. Actual execution still
+requires compatible kernels on the selected device.
+
+The managed endpoint reserves devices using tensor and data parallelism.
+It rejects pipeline-size overrides and requires tokenizer initialization for
+text and image requests. Input checks reject a context larger than the
+unscaled language model limit. The installed engine resolves extended contexts.
+
+The checkpoint check validates files without loading weights. The selected
+vLLM runtime and device still need to support the model's quantization and
+kernels.
+
 ## Python-native model execution
 
 Use `vllm` when the installed engine supports the checkpoint. Use
 `transformers` for a standard text `AutoModelForCausalLM` checkpoint that must
-run directly in Python. Use a model-family Backend such as `tinyllava` only when
+run directly in Python. Use a model-family Backend such as `tinyllava` or `instructblip_native` when
 the official inference API has family-specific inputs or outputs.
 
-Both Python-native Backends reuse one internal Native Backend service. It
+The Python-native Backends reuse one internal Native Backend service. It
 provides health and model discovery, OpenAI-compatible Completions/Chat where
 the Driver truthfully supports them, optional tokenize/detokenize endpoints,
 bounded request size and concurrency, and normal managed-process cleanup. YAML
@@ -125,6 +180,22 @@ The Native Backend service has no authentication and defaults to loopback.
 Keep it on `127.0.0.1` unless an external network boundary provides equivalent
 access control. TinyLLaVA checkpoints execute repository-provided Python code;
 enable that Adapter only for model material you trust.
+
+## InstructBLIP Vicuna
+
+Use the managed `instructblip_native` Backend for a local decoder-only
+`InstructBlipForConditionalGeneration` checkpoint with its original processor,
+language tokenizer, Q-Former tokenizer, and Safetensors. Select one accelerator
+in System on CUDA, Neuware, MACA, MUSA, or CANN. On CANN, install a compatible
+`torch_npu` in the inference environment. The Ascend Device adapter selects
+the physical card and the worker addresses it as `npu:0`. The Backend also
+supports a CPU runtime. It checks checkpoint inputs before loading model weights.
+
+The Driver accepts one user turn with text and one inline image. It uses
+the native BLIP image processor, forwards the prompt verbatim, applies the
+native Q-Former token limit, and stops greedy generation on the processor EOS.
+Use the same Model and Evaluation with different Systems for cross-platform
+MMStar. [Configuration example](../../examples/instructblip/README.md)
 
 ## OpenAI-compatible service example
 

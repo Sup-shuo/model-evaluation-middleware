@@ -7,7 +7,6 @@ from typing import Any
 
 from model_evaluation.sdk.native_backend import NativeDriver, NativeDriverError
 
-
 _DTYPE_NAMES = {
     "bfloat16": "bfloat16",
     "float16": "float16",
@@ -145,9 +144,7 @@ class TransformersCausalLMDriver(NativeDriver):
         self.torch = torch
         model_path = str(self.configuration["model_path"])
         tokenizer_path = str(self.configuration["tokenizer_path"])
-        trust_remote_code = bool(
-            self.configuration.get("trust_remote_code", False)
-        )
+        trust_remote_code = bool(self.configuration.get("trust_remote_code", False))
         offline = bool(self.configuration.get("offline", False))
         try:
             self.tokenizer = AutoTokenizer.from_pretrained(
@@ -174,9 +171,7 @@ class TransformersCausalLMDriver(NativeDriver):
                 status=500,
             ) from exc
         config = getattr(self.model, "config", None)
-        configured_context = int(
-            self.configuration.get("max_model_len") or 4096
-        )
+        configured_context = int(self.configuration.get("max_model_len") or 4096)
         model_context = None
         for name in (
             "max_position_embeddings",
@@ -325,17 +320,11 @@ class TransformersCausalLMDriver(NativeDriver):
             generated,
             skip_special_tokens=True,
         )
-        stop_positions = [
-            text.find(stop)
-            for stop in stops
-            if text.find(stop) >= 0
-        ]
+        stop_positions = [text.find(stop) for stop in stops if text.find(stop) >= 0]
         stopped = bool(stop_positions)
         if stopped:
             text = text[: min(stop_positions)]
-        completion_tokens = len(
-            self.tokenizer.encode(text, add_special_tokens=False)
-        )
+        completion_tokens = len(self.tokenizer.encode(text, add_special_tokens=False))
         finish_reason = "stop"
         if not stopped and int(generated.shape[-1]) >= kwargs["max_new_tokens"]:
             finish_reason = "length"

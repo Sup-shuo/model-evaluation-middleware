@@ -8,7 +8,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[1]
 TOOL = ROOT / "tools" / "model_convert.py"
 
@@ -142,32 +141,24 @@ class ModelConvertToolTests(unittest.TestCase):
             self.assertIn("quantization format", old_route.stderr)
 
     def test_moe_layout_helper_has_complete_return_path(self) -> None:
-        helper = (
-            ROOT
-            / "tools"
-            / "model_conversion"
-            / "qwen35_moe_dense.py"
-        )
+        helper = ROOT / "tools" / "model_conversion" / "qwen35_moe_dense.py"
         tree = ast.parse(helper.read_text(encoding="utf-8"), filename=str(helper))
         functions = {
-            node.name: node
-            for node in tree.body
-            if isinstance(node, ast.FunctionDef)
+            node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)
         }
         self.assertIn("build_qwen35_moe_dense_state", functions)
         self.assertIn("serialized_expert_parts", functions)
         builder = functions["build_qwen35_moe_dense_state"]
         self.assertTrue(
             any(
-                isinstance(node, ast.Return)
-                and isinstance(node.value, ast.Tuple)
+                isinstance(node, ast.Return) and isinstance(node.value, ast.Tuple)
                 for node in ast.walk(builder)
             )
         )
 
     def test_convert_dry_run_selects_internal_route_without_writing(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
+            root = Path(temporary).resolve()
             source = self.checkpoint(
                 root,
                 architecture="Qwen3_5ForConditionalGeneration",
@@ -229,7 +220,9 @@ class ModelConvertToolTests(unittest.TestCase):
                 payload["checkpoint"]["index"]["missing_shards"],
                 ["model-00002-of-00002.safetensors"],
             )
-            self.assertEqual(payload["checkpoint"]["transient_files"], ["download.incomplete"])
+            self.assertEqual(
+                payload["checkpoint"]["transient_files"], ["download.incomplete"]
+            )
 
     def test_check_allows_complete_index_but_reports_stale_files(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

@@ -3,21 +3,19 @@ model_catalog: models
 models:
   - id: example-vlm
     select_artifact_by_modality: true
-    overrides:
-      backend:
-        language_model_only: false
-        max_model_len: 16384
 benchmarks: [mmstar]
 backend:
   profile: vllm
-  parameters: {language_model_only: false, max_model_len: 16384}
+  parameters: {max_model_len: 40960}
 evaluator:
   profile: evalscope
   parameters:
     dataset_hub: modelscope
+    expected_version: "1.10.0"
     metric_maps: {mmstar: {mean_acc: accuracy}}
     temperature: 0.0
     seed: 42
-    max_tokens: 1024
+    mmstar_answer_protocol: thinking
+    max_tokens: 32768
 offline: false
 execution: {mode: serial, continue_on_error: false}

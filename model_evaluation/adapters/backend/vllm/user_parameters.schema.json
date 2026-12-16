@@ -3,6 +3,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "properties": {
+    "thinking_mode": {"enum": ["required"]},
     "api_model_name": {
       "minLength": 1,
       "type": "string"
@@ -11,13 +12,24 @@
       "minLength": 1,
       "type": "string"
     },
+    "chat_template_content_format": {"enum": ["auto", "string", "openai"]},
     "chat_template": {
       "minLength": 1,
       "type": "string"
     },
+    "checkpoint_format": {
+      "description": "Select the native Mistral params.json, Tekken, and consolidated Safetensors loading route.",
+      "const": "mistral"
+    },
     "cwd": {
       "minLength": 1,
       "type": "string"
+    },
+    "data_parallel_size": {
+      "default": 1,
+      "description": "Data parallel replicas inside one managed vLLM endpoint on a single node.",
+      "minimum": 1,
+      "type": "integer"
     },
     "dependency_probe_timeout_seconds": {
       "exclusiveMinimum": 0,
@@ -50,7 +62,16 @@
     "language_model_only": {
       "type": "boolean"
     },
+    "load_format": {
+      "description": "Select the same checkpoint loader for the model probe and the managed service.",
+      "enum": ["bitsandbytes", "safetensors", "pt"]
+    },
     "max_model_len": {
+      "minimum": 1,
+      "type": "integer"
+    },
+    "max_num_batched_tokens": {
+      "description": "Set the same scheduler token budget in the vLLM preflight and service.",
       "minimum": 1,
       "type": "integer"
     },

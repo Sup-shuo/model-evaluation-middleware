@@ -17,13 +17,20 @@ class ModalityTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.specs = {
-            "model": {"id": "model"}, "platform": {}, "evaluation": {},
+            "model": {"id": "model"},
+            "platform": {},
+            "evaluation": {},
             "benchmark": {"id": "mmstar", "metadata": {"input_modality": "image_text"}},
             "deployment": {"model_location": {"local_path": tmp.name}},
         }
-        self.plan = {"plan_id": "a", "compatibility": {"status": "compatible"},
-                     "run_spec": dict.fromkeys(("model","platform","deployment","benchmark","evaluation"), "id"),
-                     "resolved": {"management_mode": "managed", "specs": self.specs}}
+        self.plan = {
+            "plan_id": "a",
+            "compatibility": {"status": "compatible"},
+            "run_spec": dict.fromkeys(
+                ("model", "platform", "deployment", "benchmark", "evaluation"), "id"
+            ),
+            "resolved": {"management_mode": "managed", "specs": self.specs},
+        }
 
     def write(self, name, data):
         (self.root / name).write_text(json.dumps(data))
@@ -34,13 +41,18 @@ class ModalityTests(unittest.TestCase):
             ("SOURCE_GGUF.json", {"export_mode": "text-llm"}),
             ("SOURCE_GGUF.json", {"export_mode": "language-only"}),
             ("DERIVATION.json", {"component_retention": {"vision": "removed"}}),
-            ("DERIVATION.json", {"derived_format": "Qwen3 text-only dense BF16 safetensors"}),
+            (
+                "DERIVATION.json",
+                {"derived_format": "Qwen3 text-only dense BF16 safetensors"},
+            ),
         ]:
             with self.subTest(data=data), tempfile.TemporaryDirectory() as directory:
                 self.specs["deployment"]["model_location"]["local_path"] = directory
                 (Path(directory) / filename).write_text(json.dumps(data))
                 self.assertIn(filename, modality_skip(self.plan)["marker"])
-        self.specs["model"]["metadata"] = {"transformation": {"visual_capability": "removed"}}
+        self.specs["model"]["metadata"] = {
+            "transformation": {"visual_capability": "removed"}
+        }
         self.assertIn("visual_capability", modality_skip(self.plan)["marker"])
 
     def test_unknown_continues(self):
@@ -54,7 +66,10 @@ class ModalityTests(unittest.TestCase):
 
     def test_text_and_external_do_not_inspect_files(self):
         self.write("config.json", {"language_model_only": True})
-        with patch("model_evaluation.core.artifact_modality._metadata", side_effect=AssertionError):
+        with patch(
+            "model_evaluation.core.artifact_modality._metadata",
+            side_effect=AssertionError,
+        ):
             self.plan["resolved"]["management_mode"] = "external"
             self.assertIsNone(modality_skip(self.plan))
             self.plan["resolved"]["management_mode"] = "managed"
@@ -71,15 +86,22 @@ class ModalityTests(unittest.TestCase):
         executor = Mock()
         executor._model_identity = MatrixProductMixin._model_identity
         orch = executor.app.orchestrator.return_value
+
         def execute(plan):
             if plan["plan_id"] == "b":
                 return self.root
             return execute_plan(orch, plan)
+
         orch.execute.side_effect = execute
         self.write("result.json", {})
-        batch = {"matrix_id": "test", "plans": [self.plan, dict(self.plan, plan_id="b")]}
+        batch = {
+            "matrix_id": "test",
+            "plans": [self.plan, dict(self.plan, plan_id="b")],
+        }
         state = BatchExecution()
-        with patch("model_evaluation.core.orchestrator_execution.validate_execution_plan"):
+        with patch(
+            "model_evaluation.core.orchestrator_execution.validate_execution_plan"
+        ):
             _execute_children(executor, batch, state, keep_going=False)
         row = MatrixProductMixin._public_run(state.status["a"])
         self.assertEqual((row["status"], row["attempts"]), ("not_run", 0))
