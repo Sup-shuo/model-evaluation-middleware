@@ -14,6 +14,9 @@ from pathlib import Path
 
 import yaml
 
+from model_evaluation.core.app import Application
+from model_evaluation.core.errors import ResourceError
+from model_evaluation.core.parallel_execution import parallel_claims
 from model_evaluation.core.resources import ResourceManager
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -129,8 +132,11 @@ class ParallelExecutionTests(unittest.TestCase):
         self.assertIn("resource is already claimed", completed.stderr)
 
     def _start(self, plan, label):
+        return self._start_held(label, *self._args(plan, label), "--parallel")
+
+    def _start_held(self, label, *args):
         process = subprocess.Popen(
-            self._command(*self._args(plan, label), "--parallel"),
+            self._command(*args),
             env=self.env,
             text=True,
             stdout=subprocess.PIPE,
@@ -157,6 +163,49 @@ class ParallelExecutionTests(unittest.TestCase):
             )
             time.sleep(0.025)
         return process
+
+    @unittest.skipUnless(LINUX_PROCFS, "requires Linux procfs process ownership")
+    def test_sibling_recovery_leaves_live_doctor_probe_alone(self):
+        package = self.source / "model_evaluation"
+        example = package / "examples/mock"
+        self._plan("probe", 0, 39091)
+        runner = package / "adapters/backend/reference/runner.py"
+        gate = self.root / "doctor/cache"
+        gate.mkdir(parents=True)
+        runner.write_text(
+            runner.read_text().replace(
+                "    if args.version:",
+                "    import time\n    from pathlib import Path\n"
+                f"    gate = Path({str(gate)!r})\n" + _BARRIER + "    if args.version:",
+            )
+        )
+        probe = self._start_held(
+            "doctor",
+            "doctor",
+            "--system-config",
+            str(self.root / "probe.system.json"),
+            "--evaluation-config",
+            str(example / "evaluation.yaml"),
+            "--format",
+            "json",
+        )
+        app = Application(package)
+        app.host_runtime_root = self.runtime
+        sibling = app.orchestrator(cache_root=self.root / "other-cache")
+        with (
+            sibling.resources.run_lock(exclusive=False),
+            sibling.pm.parallel_controller(sibling.cache_root),
+        ):
+            self.assertTrue(list((self.runtime / "processes").glob("process-*.json")))
+            self.assertEqual(sibling.pm.recover_stale_managed(), [])
+        with self.assertRaises(ResourceError), sibling.resources.run_lock():
+            self.fail("doctor should exclude serial recovery during a live probe")
+        (gate / "release").touch()
+        stdout, stderr = probe.communicate(timeout=15)
+        self.assertEqual(probe.returncode, 0, stderr + stdout)
+        self.assertTrue(json.loads(stdout)["ok"])
+        with sibling.resources.run_lock():
+            self.assertEqual(sibling.pm.recover_stale_managed(), [])
 
     def test_run_plan_multiprocess_claims_and_legacy_lease(self):
         with socket.socket() as first, socket.socket() as second:
@@ -217,3 +266,69 @@ class ParallelExecutionTests(unittest.TestCase):
 
         with legacy.open("a+") as handle:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+class ParallelWriteRootTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.manager = ResourceManager(self.root / "runtime")
+
+    def claims(self, backend, cache):
+        # Older frozen plans carry the cache override only in the deployment.
+        plan = {
+            "resolved": {
+                "specs": {"deployment": {"parameters": {"cache_root": str(backend)}}},
+                "management_mode": "managed",
+                "platform": {"device": {"vendor": "test", "devices": [{"id": "0"}]}},
+                "endpoint": {"host": "localhost", "port": 8080},
+            },
+            "resources": [
+                {"kind": "device", "id": "test:0", "exclusive": True},
+                {"kind": "port", "id": "8080", "host": "localhost", "exclusive": True},
+            ],
+        }
+        return [
+            claim
+            for claim in parallel_claims(
+                plan, results_root=self.root / "out", cache_root=cache
+            )
+            if claim["kind"] == "write_path"
+        ]
+
+    def test_conflict_identifies_backend_override_even_with_separate_cli_cache(self):
+        shared = self.root / "backend"
+        claims = self.claims(shared, self.root / "other-cli")
+        legacy = {"kind": "write_path", "id": str(shared), "exclusive": True}
+        with self.manager.acquire([legacy]):
+            for path in (shared, shared / "nested"):
+                with (
+                    self.subTest(path=path),
+                    self.assertRaises(ResourceError) as caught,
+                ):
+                    with self.manager.acquire(self.claims(path, self.root / "cli")):
+                        self.fail("the backend cache must remain exclusive")
+                self.assertIn("backend.parameters.cache_root", str(caught.exception))
+                self.assertIn(str(path), str(caught.exception))
+                self.assertEqual(
+                    caught.exception.details["conflicting_path"], str(shared)
+                )
+        with self.manager.acquire(claims):
+            pass
+
+    def test_aliased_roots_keep_both_sources_and_one_exclusive_claim(self):
+        cache = self.root / "cache"
+        cache.mkdir()
+        alias = self.root / "alias"
+        alias.symlink_to(cache, target_is_directory=True)
+        claims = self.claims(alias, cache)
+        (claim,) = [row for row in claims if row["id"] == str(cache)]
+        self.assertTrue(claim["exclusive"])
+        self.assertEqual(len(claim["metadata"]["write_roots"]), 2)
+        with self.manager.acquire([claim]):
+            with self.assertRaises(ResourceError) as caught:
+                with self.manager.acquire(self.claims(self.root / "separate", cache)):
+                    self.fail("the evaluator cache must remain exclusive")
+        self.assertIn("evaluator cache (--cache-root)", str(caught.exception))
+        self.assertNotIn("backend.parameters", str(caught.exception))

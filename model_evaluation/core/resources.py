@@ -89,7 +89,19 @@ class ResourceManager:
         ordered = sorted(claims, key=lambda c: (str(c["kind"]), str(c["id"])))
         with ExitStack() as stack:
             for claim in ordered:
-                stack.enter_context(self._lease_for(claim))
+                try:
+                    stack.enter_context(self._lease_for(claim))
+                except ResourceError as exc:
+                    roots = (claim.get("metadata") or {}).get("write_roots")
+                    if claim["kind"] != "write_path" or not roots:
+                        raise
+                    origins = ", ".join(
+                        f"{item['source']}={item['root']}" for item in roots
+                    )
+                    raise ResourceError(
+                        f"{exc} (conflicting path {claim['id']}, {origins})",
+                        details={"conflicting_path": claim["id"], "write_roots": roots},
+                    ) from exc
             if check_ports:
                 self.check_claim_ports(ordered)
             yield

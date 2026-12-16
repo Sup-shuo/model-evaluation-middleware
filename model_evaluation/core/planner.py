@@ -22,6 +22,7 @@ from model_evaluation.core.execution_plan import (
     validate_execution_plan,
 )
 from model_evaluation.core.identifiers import stable_id
+from model_evaluation.core.parallel_execution import BACKEND_CACHE_SOURCE
 from model_evaluation.core.provenance import assess_model_provenance
 from model_evaluation.core.registry.adapter_registry import AdapterRegistry
 from model_evaluation.core.schema.validator import SchemaStore
@@ -196,9 +197,17 @@ class Planner:
         reasons = []
         optional = []
         diagnostics = []
+        workspace = {"kind": "workspace", "id": "run-workspace", "exclusive": True}
+        backend_cache = (deployment.get("parameters") or {}).get("cache_root")
+        if mode == "managed" and backend_cache:
+            # The CLI cache root is chosen at execution time. Record the fixed
+            # override without adding a serial lease or changing frozen plans.
+            workspace["metadata"] = {
+                "write_roots": [{"root": backend_cache, "source": BACKEND_CACHE_SOURCE}]
+            }
         resources = [
             {"kind": "run_lock", "id": "global-orchestrator", "exclusive": True},
-            {"kind": "workspace", "id": "run-workspace", "exclusive": True},
+            workspace,
         ]
         backend_reqs = invoke_cached(
             clients["backend"],

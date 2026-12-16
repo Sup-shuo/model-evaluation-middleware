@@ -1,21 +1,34 @@
 from __future__ import annotations
 
+from collections import defaultdict
 from pathlib import Path
 
 from model_evaluation.core.errors import ConfigError
+
+BACKEND_CACHE_SOURCE = "backend.parameters.cache_root (overrides --cache-root)"
+EVALUATOR_CACHE_SOURCE = "evaluator cache (--cache-root)"
 
 
 def _claim(kind: str, identity: str, *, exclusive: bool = True) -> dict:
     return {"kind": kind, "id": identity, "exclusive": exclusive}
 
 
-def _write_claims(roots: set[Path]) -> list[dict]:
-    resolved = {root.resolve() for root in roots}
-    # Exclusive at the writable root and shared on its ancestors. This catches
-    # nested roots without making two isolated sibling directories conflict.
-    paths = resolved | {parent for root in resolved for parent in root.parents}
+def _write_claims(roots: list[tuple[Path, str]]) -> list[dict]:
+    # Keep every source for aliased roots. Shared ancestor conflicts need the
+    # originating writable path too, since the ancestor may not be a write root.
+    sources = defaultdict(list)
+    resolved = set()
+    for root, source in roots:
+        path = root.resolve()
+        resolved.add(path)
+        for claimed in (path, *path.parents):
+            sources[claimed].append({"root": str(path), "source": source})
     return [
-        _claim("write_path", str(path), exclusive=path in resolved) for path in paths
+        {
+            **_claim("write_path", str(path), exclusive=path in resolved),
+            "metadata": {"write_roots": origins},
+        }
+        for path, origins in sources.items()
     ]
 
 
@@ -23,7 +36,10 @@ def parallel_claims(plan: dict, *, results_root: Path, cache_root: Path) -> list
     resolved = plan["resolved"]
     deployment = resolved["specs"]["deployment"]
     parameters = deployment.get("parameters") or {}
-    roots = {results_root, cache_root}
+    roots = [
+        (results_root, "results (--results-root)"),
+        (cache_root, EVALUATOR_CACHE_SOURCE),
+    ]
     claims = {}
     for claim in plan["resources"]:
         kind = claim["kind"]
@@ -35,7 +51,7 @@ def parallel_claims(plan: dict, *, results_root: Path, cache_root: Path) -> list
         if kind == "cache_lock" and identity.startswith("dataset:"):
             continue
         if kind in {"workspace", "cache_lock"} and Path(identity).is_absolute():
-            roots.add(Path(identity))
+            roots.append((Path(identity), kind))
             continue
         if kind == "port" and (
             len(identity) > 5
@@ -72,6 +88,11 @@ def parallel_claims(plan: dict, *, results_root: Path, cache_root: Path) -> list
                     raise ConfigError(
                         f"parallel execution requires an absolute backend {name}"
                     )
-                roots.add(path)
+                source = (
+                    BACKEND_CACHE_SOURCE
+                    if name == "cache_root"
+                    else "backend.parameters.cwd"
+                )
+                roots.append((path, source))
 
     return [*claims.values(), *_write_claims(roots)]

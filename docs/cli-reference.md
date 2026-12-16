@@ -68,6 +68,12 @@ claim fails before starting a service. A default or older controller holds an
 exclusive host lease, so wait for that controller to finish before starting a
 parallel run. Matrix execution keeps its serial behavior.
 
+`doctor` and `check` validate checkpoint inputs first. Their environment probes
+then hold a shared host lease and register a live controller. This allows
+parallel runs to start without reclaiming an active probe. The probes do not
+reserve devices or service ports. A running serial controller holds the host
+lease exclusively, so run these probes after it finishes.
+
 ## Matrix lifecycle
 
 | Command | Purpose |
