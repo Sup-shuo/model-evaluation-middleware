@@ -13,6 +13,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from model_evaluation.results import MetricsView
 from model_evaluation.summary import (
     candidate_from_run,
     collect_results,
@@ -98,7 +99,8 @@ def fake_product(config=None, **report_changes):
         summary=lambda: report,
         runtime=lambda: {"run_config": config},
         result=lambda: {},
-        metrics=SimpleNamespace(summary=lambda: {"accuracy": {"value": 0.75}}),
+        terminal=lambda: {},
+        metrics=MetricsView({"summary": {"accuracy": {"value": 0.75}}}),
     )
 
 
@@ -143,7 +145,10 @@ def write_mmstar_run(run, parameters, accuracy, *, problem=None):
     if problem == "duplicate-artifact":
         result["sample_artifacts"].append(result["sample_artifacts"][0])
     _write_json(run / "result.json", result)
-    _write_json(run / "metrics.json", _metrics(result))
+    metrics = _metrics(result)
+    if problem == "metrics-limit":
+        metrics["sample_limit"] = 250
+    _write_json(run / "metrics.json", metrics)
     terminal = _terminal(run.name)
     if problem == "terminal-limit":
         terminal.update(run_mode="limited", sample_limit=250)
@@ -501,6 +506,43 @@ class SummaryTests(unittest.TestCase):
                     else:
                         self.assertNotIn(key, rows[run_id]["protocol"])
 
+    def test_cli_checks_bbh_scope_even_if_only_one_record_declares_it(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            for source in ("legacy", "terminal", "result", "metrics"):
+                run = root / source
+                result = _result(source)
+                result["breakdowns"]["tasks"] = {
+                    f"task-{index}": {
+                        "metrics": result["metrics"],
+                        "sample_count": {"original": size, "effective": size},
+                    }
+                    for index, size in enumerate([250] * 23 + [11])
+                }
+                terminal = _terminal(source)
+                metrics = _metrics(result)
+                _write_reproduction_records(
+                    run, model=result["model"], started_at=terminal["started_at"]
+                )
+                if source == "terminal":
+                    terminal["sample_limit"] = 250
+                elif source == "result":
+                    result["metadata"] = {"run_mode": "smoke"}
+                elif source == "metrics":
+                    metrics["run_mode"] = "limited"
+                _write_json(run / "result.json", result)
+                _write_json(run / "terminal.json", terminal)
+                _write_json(run / "metrics.json", metrics)
+                _write_json(run / "raw" / "framework_result.json", {})
+            summary = read_summary(summarize_cli(root)["json"])
+            self.assertEqual(
+                [row["run_id"] for row in summary["candidates"]], ["legacy"]
+            )
+            excluded = {row["run_path"]: row["reason"] for row in summary["excluded"]}
+            self.assertIn("sample-limited run", excluded["terminal"])
+            self.assertIn("smoke run", excluded["result"])
+            self.assertIn("limited run", excluded["metrics"])
+
     def test_cli_excludes_incomplete_or_unbound_mmstar_and_continues(self):
         failures = {
             "missing": "missing published raw report or paired sample artifacts",
@@ -514,6 +556,7 @@ class SummaryTests(unittest.TestCase):
             "wrong-metric": "mm_star dataset and mean_acc metric",
             "wrong-detail-metric": "mm_star dataset and mean_acc metric",
             "terminal-limit": "limited run",
+            "metrics-limit": "sample-limited run",
             "declared-limit": "sample-limited run",
         }
         with tempfile.TemporaryDirectory() as td:

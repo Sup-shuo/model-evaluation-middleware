@@ -29,6 +29,18 @@ Manual Qwen conversions store vision and MTP (multi-token prediction) retention 
 
 If the controller reports `system timezone is unavailable`, check that the Python running `eval-manager` can load the configured IANA timezone. In a container that ships a separate zoneinfo directory, set `PYTHONTZPATH` to that directory's absolute path for the job (`PYTHONTZPATH="$zoneinfo_dir" ./eval-manager ...`). Keep the timezone in `system.yaml` unchanged so run timestamps remain comparable.
 
+## Inspecting an interrupted full run
+
+Use the frozen single-run plan, the original MMStar validation Arrow stream and a Python environment with the controller dependencies and PyArrow. The diagnostic reads a managed EvalScope 1.10.0 run that failed during evaluation and finished cleanup. An unfinished run yields a provisional snapshot with a missing-terminal blocker.
+
+```bash
+python -B scripts/check_mmstar_resume.py "$run_dir" --plan "$execution_plan" --val-arrow "$val_arrow"
+```
+
+The JSON lists global indices for matched pairs and records found on only one side. Each match checks the subset-local position, dataset identity, prompt, image bytes, reference answer, model output and token budget. The command leaves the archive untouched and never starts a service or writes a cache. It reports `can_resume: false` and exits nonzero because the archived model path and configuration cannot establish the identity of the loaded weights. A diagnostic count cannot serve as a published score.
+
 ## 中文速查
 
 使用已有的完整图文权重时，直接配置它的模型 ID。如果同一模型有文本版和保留视觉的派生版，可以在模型目录声明 `metadata.artifacts_by_modality.image_text`，并在本次评测为该模型启用 `select_artifact_by_modality`。先替换示例中的路径，再运行上面的命令。纯语言派生不能用于 MMStar；MTP 是否保留与能否接收图片是两件事。验收看全量样本、图片和评分记录，不只看有没有总分。
+
+全量评测中断后，上面的只读命令可核对已配对的全局题号和缺失记录。旧档无法证明实际加载的权重仍与当前文件一致，命令以非零状态退出，不会启动服务或复用缓存。

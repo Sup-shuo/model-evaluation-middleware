@@ -69,9 +69,16 @@ def candidate_from_run(run_dir, results_root, *, project_root=None, model_catalo
         raise ValueError("requires terminal success and clean cleanup")
     runtime = product.runtime()
     config = runtime["run_config"]
-    reason = formal_reason(config, report["run_id"])
-    if reason:
-        raise ValueError(reason)
+    result = product.result() or {}
+    for record in (
+        config,
+        product.terminal(),
+        result.get("metadata") or {},
+        product.metrics.scope(),
+    ):
+        reason = formal_reason(record, report["run_id"])
+        if reason:
+            raise ValueError(reason)
     benchmark_id = report["benchmark"].lower()
     coverage = None
     if benchmark_id == "bbh":
@@ -82,10 +89,6 @@ def candidate_from_run(run_dir, results_root, *, project_root=None, model_catalo
             raise ValueError(
                 "MMStar full-run verification requires published EvalScope evidence"
             )
-        for record in (product.terminal(), product.result().get("metadata") or {}):
-            reason = formal_reason(record, report["run_id"])
-            if reason:
-                raise ValueError(reason)
         coverage = validate_full_run(product)
     if model_catalog is None:
         if project_root is None:
@@ -136,7 +139,6 @@ def candidate_from_run(run_dir, results_root, *, project_root=None, model_catalo
     backend = ((config.get("backend") or {}).get("backend") or {}).get("adapter")
     if not backend:
         raise ValueError("backend adapter is missing")
-    result = product.result() or {}
     is_derived = bool(
         metadata.get("derived_from")
         or metadata.get("transformation")

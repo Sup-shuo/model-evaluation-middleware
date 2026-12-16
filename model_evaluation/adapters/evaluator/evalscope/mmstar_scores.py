@@ -2,6 +2,7 @@
 
 import re
 from collections import Counter, defaultdict
+from typing import NamedTuple
 
 from model_evaluation.sdk.evalscope_mmstar import answer_protocol
 from model_evaluation.sdk.runtime import AdapterError
@@ -31,7 +32,8 @@ def _visible(message):
     # Some OpenAI-compatible servers include reasoning inline instead of
     # returning a separate content block. Only text outside those tags counts.
     visible = content.rsplit("</think>", 1)[-1]
-    return "" if "<think>" in visible else visible.strip()
+    unclosed = "<think>" in visible
+    return ("" if unclosed else visible.strip()), unclosed
 
 
 def _answer(text, mode):
@@ -44,6 +46,93 @@ def _answer(text, mode):
     if mode == "direct" and re.fullmatch(r"[A-D]", text, re.IGNORECASE):
         return text.upper()
     return None
+
+
+class _Prediction(NamedTuple):
+    reason: str
+    answer: str | None
+    input_tokens: int
+    output_tokens: int
+    issue: str | None
+
+
+def _parse_issue(text, mode, unclosed):
+    # Only classify rejected answers. Never use these matches to award credit.
+    if unclosed:
+        return "unclosed_reasoning"
+    if not text:
+        return "empty_output"
+    last = text.splitlines()[-1].strip()
+    if mode == "direct" and text != last and _answer(last, "thinking"):
+        return "explanation_then_answer"
+    if re.match(r"[A-D]\s*[:：]\s*\S", last, re.IGNORECASE):
+        return "option_with_text"
+    if re.match(r"ANSWER:[ \t]*(?:\[[A-D]\]|[A-D]\b)\s*\S", last, re.IGNORECASE):
+        return "answer_with_trailing_text"
+    return "other_format_mismatch"
+
+
+def audit_metadata(records, stats, parameters):
+    issues = Counter()
+    for identity, prediction in records["predictions"].items():
+        target, native = records["reviews"][identity]
+        correct = prediction.answer == target
+        if correct != bool(native):
+            issues["canonical_only_correct" if correct else "native_only_correct"] += 1
+        if prediction.issue:
+            issues[prediction.issue] += 1
+            if prediction.issue not in {"empty_output", "unclosed_reasoning"}:
+                issues["format_mismatch"] += 1
+
+    issues["budget_exhausted_no_answer"] = stats["max_tokens_no_answer"]
+    issues["score_disagreement"] = (
+        issues["native_only_correct"] + issues["canonical_only_correct"]
+    )
+    audit = {
+        f"{key}_count": issues[key]
+        for key in (
+            "empty_output",
+            "unclosed_reasoning",
+            "budget_exhausted_no_answer",
+            "format_mismatch",
+            "option_with_text",
+            "answer_with_trailing_text",
+            "explanation_then_answer",
+            "other_format_mismatch",
+            "native_only_correct",
+            "canonical_only_correct",
+            "score_disagreement",
+        )
+    }
+    audit["parseable_rate"] = stats["answer_coverage"]
+    audit["budget_exhausted_rate"] = stats["max_tokens"] / stats["total"]
+    metadata = {"parse_audit": audit}
+    checks = {}
+    for key, metric in (
+        ("max_budget_exhausted_rate", "budget_exhausted_rate"),
+        ("min_parseable_rate", "parseable_rate"),
+    ):
+        if key not in parameters:
+            continue
+        limit = parameters[key]
+        if type(limit) not in (int, float) or not 0 <= limit <= 1:
+            raise AdapterError(
+                "CONFIG_INVALID", f"{key} must be a number between 0 and 1"
+            )
+        observed = audit[metric]
+        checks[key] = {
+            "threshold": limit,
+            "observed": observed,
+            "passed": observed <= limit
+            if key.startswith("max_")
+            else observed >= limit,
+        }
+    if checks:
+        metadata["quality_gate"] = {
+            "passed": all(check["passed"] for check in checks.values()),
+            "checks": checks,
+        }
+    return metadata
 
 
 def projection(task, context_length):
@@ -103,8 +192,10 @@ def projection(task, context_length):
                 f"insufficient serving context for {identity}: input_tokens={input_tokens} + "
                 f"max_tokens={budget} exceeds context_length={context_length}"
             )
-        answer = _answer(_visible(choice.get("message")), protocol["mode"])
-        return reason, answer, input_tokens, used
+        text, unclosed = _visible(choice.get("message"))
+        answer = _answer(text, protocol["mode"])
+        issue = None if answer else _parse_issue(text, protocol["mode"], unclosed)
+        return _Prediction(reason, answer, input_tokens, used, issue)
 
     return protocol, project
 
@@ -115,8 +206,9 @@ def reconcile(protocol, records, rows, details, capacity):
     totals = defaultdict(Counter)
     termination = Counter()
     max_input_tokens = 0
-    for identity, (reason, answer, input_tokens, _) in records["predictions"].items():
-        max_input_tokens = max(max_input_tokens, input_tokens)
+    for identity, prediction in records["predictions"].items():
+        reason, answer = prediction.reason, prediction.answer
+        max_input_tokens = max(max_input_tokens, prediction.input_tokens)
         target, native = records["reviews"][identity]
         termination[reason] += 1
         termination["answered" if answer else f"{reason}_no_answer"] += 1

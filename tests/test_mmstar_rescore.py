@@ -33,6 +33,7 @@ class MMStarRescoreTests(unittest.TestCase):
         self,
         *,
         legacy=False,
+        thresholds=None,
         mode="managed",
         limited=False,
         generations=(("max_tokens", 16),),
@@ -79,6 +80,7 @@ class MMStarRescoreTests(unittest.TestCase):
                 "metric_maps": {"mmstar": {"mean_acc": "accuracy"}},
             },
         )
+        evaluation["parameters"].update(thresholds or {})
         if limited:
             evaluation["parameters"]["limit"] = 1
         root = self.base / config["run_id"]
@@ -185,6 +187,7 @@ class MMStarRescoreTests(unittest.TestCase):
             {},
         )
         if legacy:
+            del result["metadata"]["parse_audit"]
             for key in (
                 "max_input_tokens",
                 "service_context_length",
@@ -197,9 +200,9 @@ class MMStarRescoreTests(unittest.TestCase):
         publish_result(root, raw, result)
         return root
 
-    def invoke(self, root):
+    def invoke(self, root, *args):
         return subprocess.run(
-            [sys.executable, "-B", str(SCRIPT), str(root)],
+            [sys.executable, "-B", str(SCRIPT), str(root), *args],
             cwd=self.base,
             capture_output=True,
             text=True,
@@ -247,11 +250,30 @@ class MMStarRescoreTests(unittest.TestCase):
             },
         )
 
+    def test_rescore_checks_published_audit_and_can_override_reporting_limits(self):
+        root = self.product(thresholds={"min_parseable_rate": 0.5})
+        result = _read(root / "result.json")
+        report = json.loads(self.invoke(root).stdout)
+        self.assertFalse(report["quality_gate"]["passed"])
+        self.assertEqual(report["quality_gate"], result["metadata"]["quality_gate"])
+        self.assertEqual(report["parse_audit"], result["metadata"]["parse_audit"])
+        changed = self.invoke(root, "--min-parseable-rate", "0")
+        self.assertTrue(json.loads(changed.stdout)["quality_gate"]["passed"])
+        self.assertEqual(_read(root / "result.json"), result)
+        self.assertNotEqual(
+            self.invoke(root, "--max-budget-exhausted-rate", "1.1").returncode, 0
+        )
+        result["metadata"]["parse_audit"]["empty_output_count"] = 1
+        _write(root / "result.json", result)
+        self.assertIn("parse_audit", self.invoke(root).stderr)
+
     def test_legacy_context_requires_managed_startup_corroboration(self):
         root = self.product(legacy=True)
         completed = self.invoke(root)
         self.assertEqual(completed.returncode, 0, completed.stderr)
         report = json.loads(completed.stdout)
+        self.assertNotIn("quality_gate", report)
+        self.assertEqual(report["parse_audit"]["budget_exhausted_no_answer_count"], 1)
         self.assertEqual(
             report["answer_statistics"]["service_context_length_evidence"],
             "managed_vllm_startup_log",

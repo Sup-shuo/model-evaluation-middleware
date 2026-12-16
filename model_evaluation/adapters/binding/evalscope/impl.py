@@ -150,6 +150,15 @@ def build_task(i, c):
     }
     if "mmstar_answer_protocol" in basis:
         metadata["mmstar_answer_protocol"] = basis["mmstar_answer_protocol"]
+        # Reporting thresholds travel with the task, outside the scoring fingerprint.
+        params = evaluation.get("parameters") or {}
+        thresholds = {
+            key: params[key]
+            for key in ("max_budget_exhausted_rate", "min_parseable_rate")
+            if key in params
+        }
+        if thresholds:
+            metadata["mmstar_quality_gate"] = thresholds
     policy = protocol.get("evalscope_result_validation")
     if policy is not None:
         if not isinstance(policy, dict):

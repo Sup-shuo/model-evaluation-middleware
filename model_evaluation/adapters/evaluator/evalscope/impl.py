@@ -12,11 +12,11 @@ from model_evaluation.sdk.runtime import AdapterError
 
 if __package__:
     from .completeness import validate_completeness
-    from .mmstar_scores import projection, reconcile
+    from .mmstar_scores import audit_metadata, projection, reconcile
     from .predictions import validate_predictions
 else:  # invoke.py imports impl as a standalone sibling.
     from completeness import validate_completeness
-    from mmstar_scores import projection, reconcile
+    from mmstar_scores import audit_metadata, projection, reconcile
     from predictions import validate_predictions
 
 
@@ -85,11 +85,26 @@ def plan_preflight(i, c):
         _check_mmstar_executable(mmstar, params)
     else:
         mmstar = _check_mmstar_protocol(task or {}, params)
+    benchmark = c.get("benchmark") or {}
+    protocol = benchmark.get("protocol") or {}
     payload = {
         "executable": str(params.get("executable") or "evalscope"),
         "expected_version": params.get("expected_version"),
-        "task_id": (i.get("task") or {}).get("task_id"),
+        "benchmark_id": (task or {}).get("benchmark_id") or benchmark.get("id"),
+        "task_id": (task or {}).get("task_id")
+        or protocol.get("task")
+        or benchmark.get("id"),
     }
+    dataset_args = ((task or {}).get("metadata") or protocol).get(
+        "evalscope_dataset_args"
+    ) or {}
+    payload["dataset_paths"] = [
+        dataset_args[key]
+        for key in ("dataset_id", "dataset_path", "local_path", "data_dir")
+        if isinstance(dataset_args.get(key), str) and dataset_args[key]
+    ]
+    if isinstance(dataset_args.get("cache_dir"), str) and dataset_args["cache_dir"]:
+        payload["dataset_cache"] = dataset_args["cache_dir"]
     if mmstar:
         payload["mmstar_answer_protocol"] = mmstar["mode"]
     process = {
@@ -613,6 +628,11 @@ def normalize(i, c):
     artifacts = _sample_artifacts(root)
     if mmstar:
         result["metadata"]["mmstar_answer_protocol"] = mmstar[2]
+        result["metadata"].update(
+            audit_metadata(
+                records, mmstar[2], task["metadata"].get("mmstar_quality_gate", {})
+            )
+        )
     if artifacts:
         result["sample_artifacts"] = artifacts
     return result

@@ -25,6 +25,7 @@ from model_evaluation.adapters.evaluator.evalscope.impl import (
 )
 from model_evaluation.adapters.evaluator.evalscope.mmstar_cli import VERSION
 from model_evaluation.adapters.evaluator.evalscope.mmstar_scores import (
+    audit_metadata,
     projection,
     reconcile,
 )
@@ -133,9 +134,10 @@ def _generation_statistics(predictions, budget):
     lengths = []
     budget_stops = 0
     budget_stop_tokens = 0
-    for reason, _, _, output_tokens in predictions.values():
+    for prediction in predictions.values():
+        output_tokens = prediction.output_tokens
         lengths.append(output_tokens)
-        if reason == "max_tokens":
+        if prediction.reason == "max_tokens":
             budget_stops += 1
             budget_stop_tokens += output_tokens
     total = sum(lengths)
@@ -150,7 +152,7 @@ def _generation_statistics(predictions, budget):
     }
 
 
-def rescore(path):
+def rescore(path, *, max_budget_exhausted_rate=None, min_parseable_rate=None):
     run = load_run(path)
     _require(
         run.outcome == "success" and run.terminal()["cleanup"]["status"] == "clean",
@@ -214,6 +216,22 @@ def rescore(path):
         "published MMStar answer or capacity statistics disagree with the evidence",
     )
 
+    parameters = dict(config["evaluator"].get("parameters") or {})
+    audit = audit_metadata(records, stats, parameters)
+    metadata = result["metadata"]
+    for key in ("parse_audit", "quality_gate"):
+        if key in metadata:
+            _require(
+                metadata[key] == audit.get(key),
+                f"published {key} disagrees with the evidence",
+            )
+    if max_budget_exhausted_rate is not None or min_parseable_rate is not None:
+        if max_budget_exhausted_rate is not None:
+            parameters["max_budget_exhausted_rate"] = max_budget_exhausted_rate
+        if min_parseable_rate is not None:
+            parameters["min_parseable_rate"] = min_parseable_rate
+        audit = audit_metadata(records, stats, parameters)
+
     def relative(artifact):
         return artifact.relative_to(run.root).as_posix()
 
@@ -226,6 +244,7 @@ def rescore(path):
         "canonical": {"accuracy": accuracy, "subsets": subsets},
         "evalscope_native": {"mean_acc": native, "subsets": native_subsets},
         "answer_statistics": stats,
+        **audit,
         "generation_statistics": _generation_statistics(
             records["predictions"], protocol["max_tokens"]
         ),
@@ -247,9 +266,21 @@ def rescore(path):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run_dir", type=Path, help="the published Run Result directory")
+    parser.add_argument(
+        "--max-budget-exhausted-rate",
+        type=float,
+        help="maximum share of max_tokens stops, including answered samples",
+    )
+    parser.add_argument(
+        "--min-parseable-rate", type=float, help="minimum share of canonical answers"
+    )
     args = parser.parse_args(argv)
     try:
-        result = rescore(args.run_dir)
+        result = rescore(
+            args.run_dir,
+            max_budget_exhausted_rate=args.max_budget_exhausted_rate,
+            min_parseable_rate=args.min_parseable_rate,
+        )
     except (ModelEvalError, AdapterError, OSError, ValueError) as exc:
         print(f"MMStar rescore failed: {exc}", file=sys.stderr)
         return 1

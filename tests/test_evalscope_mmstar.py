@@ -6,6 +6,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from jsonschema import Draft202012Validator
+
 from model_evaluation.adapters.binding.evalscope import impl as binding
 from model_evaluation.adapters.evaluator.evalscope import impl, mmstar_cli
 from model_evaluation.core.evaluation_pipeline import _normalize_result
@@ -218,6 +220,83 @@ class MMStarTests(unittest.TestCase):
         self.assertEqual(
             result["metadata"]["mmstar_answer_protocol"]["stop_no_answer"], 1
         )
+
+    def test_parse_audit_is_independent_of_canonical_scoring(self):
+        self.parameters["mmstar_answer_protocol"] = "direct"
+        self.rows.clear()
+        self.add("math", 1, "stop", "B: option text", "B", 1)
+        self.add("math", 2, "max_tokens", "ANSWER: D (why)", "D", 1)
+        self.add("math", 3, "stop", "Explanation.\nANSWER: A", "A", 0)
+        self.add("science & technology", 4, "stop", "  ", "C", 1)
+        result = self.normalize()
+        self.assertEqual(result["metrics"]["accuracy"]["value"], 0)
+        self.assertNotIn("quality_gate", result["metadata"])
+        audit = result["metadata"]["parse_audit"]
+        self.assertEqual(audit["format_mismatch_count"], 3)
+        for key in (
+            "empty_output",
+            "option_with_text",
+            "answer_with_trailing_text",
+            "explanation_then_answer",
+            "budget_exhausted_no_answer",
+        ):
+            self.assertEqual(audit[key + "_count"], 1, key)
+        self.assertEqual(audit["native_only_correct_count"], 3)
+        self.assertEqual(audit["canonical_only_correct_count"], 0)
+        self.assertEqual(audit["score_disagreement_count"], 3)
+
+    def test_trailing_text_requires_an_option_boundary(self):
+        self.rows.clear()
+        for index, answer in enumerate(("Because", "Choice", "D (why)", "B: why"), 1):
+            self.add(
+                "math" if index < 4 else "science & technology",
+                index,
+                "stop",
+                "ANSWER: " + answer,
+                "B",
+                int(index != 3),
+            )
+        result = self.normalize()
+        self.assertEqual(result["metrics"]["accuracy"]["value"], 0)
+        self.assertEqual(
+            result["metadata"]["parse_audit"]["answer_with_trailing_text_count"], 2
+        )
+
+    def test_optional_rate_schema_accepts_only_unit_interval_numbers(self):
+        path = Path(impl.__file__).with_name("user_parameters.schema.json")
+        schema = Draft202012Validator(json.loads(path.read_text()))
+        for key in ("max_budget_exhausted_rate", "min_parseable_rate"):
+            for value in (0, 0.25, 1):
+                self.assertTrue(schema.is_valid({**self.parameters, key: value}))
+            for value in (-0.1, 1.01, True, "0", None):
+                self.assertFalse(schema.is_valid({**self.parameters, key: value}))
+
+    def test_thresholds_are_inclusive_and_do_not_change_protocol_or_accuracy(self):
+        self.rows[2][1]["target"] = "A"
+        original = self.normalize()
+        audit = original["metadata"]["parse_audit"]
+        self.assertEqual(audit["empty_output_count"], 0)
+        self.assertEqual(audit["unclosed_reasoning_count"], 1)
+        self.assertEqual(audit["budget_exhausted_no_answer_count"], 2)
+        self.assertEqual(audit["format_mismatch_count"], 1)
+        self.assertEqual(audit["canonical_only_correct_count"], 1)
+        self.assertEqual(audit["native_only_correct_count"], 2)
+        self.assertEqual(audit["score_disagreement_count"], 3)
+        self.parameters.update(max_budget_exhausted_rate=0.75, min_parseable_rate=0.5)
+        self.assertTrue(self.normalize()["metadata"]["quality_gate"]["passed"])
+        self.parameters.update(max_budget_exhausted_rate=0, min_parseable_rate=1)
+        result = self.normalize()
+        gate = result["metadata"].pop("quality_gate")
+        self.assertFalse(gate["passed"])
+        self.assertEqual(
+            gate["checks"]["min_parseable_rate"],
+            {"observed": 0.5, "threshold": 1, "passed": False},
+        )
+        self.assertEqual(
+            gate["checks"]["max_budget_exhausted_rate"],
+            {"observed": 0.75, "threshold": 0, "passed": False},
+        )
+        self.assertEqual(result, original)
 
     def test_native_rounds_subsets_before_aggregating(self):
         self.rows.clear()
