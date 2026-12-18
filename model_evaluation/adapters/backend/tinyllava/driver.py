@@ -7,6 +7,12 @@ from typing import Any
 from urllib.parse import urlparse
 
 from model_evaluation.sdk.native_backend import NativeDriver, NativeDriverError
+from model_evaluation.sdk.native_backend.generation import (
+    BUDGET_KEYS,
+    finish_reason,
+    generation_eos,
+    generation_limit,
+)
 
 _DTYPE_NAMES = {
     "bfloat16": "bfloat16",
@@ -15,8 +21,7 @@ _DTYPE_NAMES = {
 }
 
 _GENERATION_PARAMETERS = {
-    "max_new_tokens",
-    "max_tokens",
+    *BUDGET_KEYS,
     "num_beams",
     "seed",
     "temperature",
@@ -57,6 +62,32 @@ def _number(
             f"{name} must be finite and >= {minimum}{suffix}",
         )
     return numeric
+
+
+class _GenerationTokenizer:
+    """Capture the sequence TinyLLaVA decodes without changing the shared tokenizer."""
+
+    def __init__(self, tokenizer):
+        self.tokenizer = tokenizer
+        self.generated = None
+
+    def __getattr__(self, key):
+        return getattr(self.tokenizer, key)
+
+    def __call__(self, *args, **kwargs):
+        return self.tokenizer(*args, **kwargs)
+
+    def batch_decode(self, sequences, *args, **kwargs):
+        # Factory chat passes the generated batch from inputs_embeds here.
+        if len(sequences) != 1 or self.generated is not None:
+            raise NativeDriverError(
+                "MODEL_FAMILY_API_INVALID",
+                "Expected one TinyLLaVA generation",
+                status=500,
+            )
+        ids = sequences[0]
+        self.generated = ids.tolist() if hasattr(ids, "tolist") else list(ids)
+        return self.tokenizer.batch_decode(sequences, *args, **kwargs)
 
 
 class TinyLlavaDriver(NativeDriver):
@@ -304,21 +335,10 @@ class TinyLlavaDriver(NativeDriver):
                 f"unsupported TinyLLaVA generation parameters: {unknown}",
             )
         values = dict(raw)
-        max_tokens = values.pop("max_tokens", None)
-        if max_tokens is not None and "max_new_tokens" in values:
-            raise NativeDriverError(
-                "REQUEST_INVALID",
-                "use either max_tokens or max_new_tokens, not both",
-            )
-        requested_max = values.get(
-            "max_new_tokens",
-            512 if max_tokens is None else max_tokens,
-        )
-        values["max_new_tokens"] = _integer(
-            requested_max,
-            name="max_tokens",
-            minimum=1,
-        )
+        limit = generation_limit(values, default=512)
+        for key in BUDGET_KEYS:
+            values.pop(key, None)
+        values["max_new_tokens"] = limit
         values["num_beams"] = _integer(
             values.get("num_beams", 1),
             name="num_beams",
@@ -349,13 +369,16 @@ class TinyLlavaDriver(NativeDriver):
         prompt, image = self._text_and_image(messages)
         image = self._validate_image(image)
         kwargs = self._parameters(parameters)
+        decoder = _GenerationTokenizer(self.tokenizer)
         try:
             result = self.model.chat(
                 prompt=prompt,
                 image=image,
-                tokenizer=self.tokenizer,
+                tokenizer=decoder,
                 **kwargs,
             )
+        except NativeDriverError:
+            raise
         except Exception as exc:
             raise NativeDriverError(
                 "MODEL_INFERENCE_FAILED",
@@ -374,12 +397,24 @@ class TinyLlavaDriver(NativeDriver):
             )
         text, duration = result
         prompt_tokens = len(self.tokenizer.encode(prompt, add_special_tokens=False))
-        completion_tokens = len(self.tokenizer.encode(text, add_special_tokens=False))
+        token_ids = decoder.generated
+        if token_ids is None:
+            raise NativeDriverError(
+                "MODEL_FAMILY_API_INVALID",
+                "TinyLLaVA chat did not expose generated token IDs",
+                status=500,
+            )
+        language_model = getattr(self.model, "language_model", self.model)
+        reason = finish_reason(
+            token_ids,
+            generation_eos(language_model, self.tokenizer),
+            kwargs["max_new_tokens"],
+        )
         return {
             "text": text,
-            "finish_reason": "stop",
+            "finish_reason": reason,
             "prompt_tokens": prompt_tokens,
-            "completion_tokens": completion_tokens,
+            "completion_tokens": len(token_ids),
             "duration_seconds": float(duration),
         }
 

@@ -6,6 +6,12 @@ import time
 from typing import Any
 
 from model_evaluation.sdk.native_backend import NativeDriver, NativeDriverError
+from model_evaluation.sdk.native_backend.generation import (
+    BUDGET_KEYS,
+    finish_reason,
+    generation_eos,
+    generation_limit,
+)
 
 _DTYPE_NAMES = {
     "bfloat16": "bfloat16",
@@ -15,8 +21,7 @@ _DTYPE_NAMES = {
 
 _GENERATION_PARAMETERS = {
     "do_sample",
-    "max_new_tokens",
-    "max_tokens",
+    *BUDGET_KEYS,
     "min_new_tokens",
     "repetition_penalty",
     "seed",
@@ -250,21 +255,10 @@ class TransformersCausalLMDriver(NativeDriver):
             )
         kwargs = dict(parameters)
         stops = _stop_sequences(kwargs.pop("stop", None))
-        max_tokens = kwargs.pop("max_tokens", None)
-        if max_tokens is not None and "max_new_tokens" in kwargs:
-            raise NativeDriverError(
-                "REQUEST_INVALID",
-                "use either max_tokens or max_new_tokens, not both",
-            )
-        requested_max = kwargs.get(
-            "max_new_tokens",
-            16 if max_tokens is None else max_tokens,
-        )
-        kwargs["max_new_tokens"] = _integer(
-            requested_max,
-            name="max_tokens",
-            minimum=1,
-        )
+        limit = generation_limit(kwargs, default=16)
+        for key in BUDGET_KEYS:
+            kwargs.pop(key, None)
+        kwargs["max_new_tokens"] = limit
         if "min_new_tokens" in kwargs:
             kwargs["min_new_tokens"] = _integer(
                 kwargs["min_new_tokens"],
@@ -311,6 +305,14 @@ class TransformersCausalLMDriver(NativeDriver):
         inputs = self._inputs(prompt)
         prompt_tokens = int(inputs["input_ids"].shape[-1])
         kwargs, stops = self._generation_kwargs(parameters)
+        limit = kwargs["max_new_tokens"]
+        if (
+            self._descriptor
+            and prompt_tokens + limit > self._descriptor["context_length"]
+        ):
+            raise NativeDriverError(
+                "CONTEXT_OVERFLOW", "Prompt and generation budget exceed model context"
+            )
         started = time.perf_counter()
         with self.torch.inference_mode():
             output = self.model.generate(**inputs, **kwargs)
@@ -324,15 +326,18 @@ class TransformersCausalLMDriver(NativeDriver):
         stopped = bool(stop_positions)
         if stopped:
             text = text[: min(stop_positions)]
-        completion_tokens = len(self.tokenizer.encode(text, add_special_tokens=False))
-        finish_reason = "stop"
-        if not stopped and int(generated.shape[-1]) >= kwargs["max_new_tokens"]:
-            finish_reason = "length"
+        token_ids = generated.tolist()
+        reason = finish_reason(
+            token_ids,
+            generation_eos(self.model, self.tokenizer),
+            limit,
+            matched_stop=stopped,
+        )
         return {
             "text": text,
-            "finish_reason": finish_reason,
+            "finish_reason": reason,
             "prompt_tokens": prompt_tokens,
-            "completion_tokens": completion_tokens,
+            "completion_tokens": len(token_ids),
             "duration_seconds": duration,
         }
 
