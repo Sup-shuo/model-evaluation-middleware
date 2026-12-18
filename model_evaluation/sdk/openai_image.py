@@ -7,17 +7,32 @@ from model_evaluation.sdk.runtime import AdapterError
 _IMAGE = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAeUlEQVR4nO3PQQkAMAzAwEqpf1WTMhF7HINABFzm7H7dcEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFj12kKwEPu0W5YAAAAABJRU5ErkJggg=="
 
 
-def require_chat_image(url: str, model: str) -> None:
+def require_chat_image(url: str, model: str, *, verify_text: bool = False) -> None:
+    question = "What color is the image? Reply with one word."
+    first = _probe(url, model, question)
+    if verify_text:
+        # The image and task stay fixed. Templates consuming chunk.content
+        # instead of chunk.text can silently drop both questions.
+        second = _probe(
+            url, model, "Inspect the whole picture carefully. " * 4 + question
+        )
+        if first is None or second is None or second <= first:
+            raise AdapterError(
+                "COMPATIBILITY_ERROR",
+                "Image input preflight could not verify question text: "
+                "prompt_tokens missing or not increasing. Check the chat template, "
+                "text content format and token usage reporting.",
+            )
+
+
+def _probe(url: str, model: str, question: str) -> int | None:
     payload = {
         "model": model,
         "messages": [
             {
                 "role": "user",
                 "content": [
-                    {
-                        "type": "text",
-                        "text": "What color is the image? Reply with one word.",
-                    },
+                    {"type": "text", "text": question},
                     {"type": "image_url", "image_url": {"url": _IMAGE}},
                 ],
             }
@@ -41,3 +56,6 @@ def require_chat_image(url: str, model: str) -> None:
         raise AdapterError(
             "COMPATIBILITY_ERROR", "Image input preflight returned no generated text"
         )
+    usage = reply.get("usage")
+    count = usage.get("prompt_tokens") if isinstance(usage, dict) else None
+    return count if type(count) is int and count > 0 else None

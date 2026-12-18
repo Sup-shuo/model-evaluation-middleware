@@ -1,4 +1,4 @@
-"""Run EvalScope 1.10.0 with an invocation-local MMStar direct prompt."""
+"""Run EvalScope 1.10.0 with a scoped MMStar prompt and request audit."""
 
 import importlib
 import sys
@@ -32,13 +32,20 @@ def native_runtime(version):
 if __name__ == "__main__":
     from importlib.metadata import version
 
+    from request_audit import trace_requests
+
+    native = sys.argv[1:2] == ["--native-prompt"]
+    if native:
+        del sys.argv[1]
     adapter, run_cmd = native_runtime(version("evalscope"))
     if sys.argv[1:2] != ["eval"] or sys.argv.count("--datasets") != 1:
-        raise SystemExit("MMStar direct wrapper requires an MMStar eval invocation")
+        raise SystemExit("MMStar wrapper requires an MMStar eval invocation")
     dataset = sys.argv.index("--datasets")
     if sys.argv[dataset + 1 : dataset + 2] != ["mm_star"] or (
         len(sys.argv) > dataset + 2 and not sys.argv[dataset + 2].startswith("--")
     ):
-        raise SystemExit("MMStar direct wrapper accepts only the mm_star dataset")
-    adapter.MULT_CHOICE_PROMPT = DIRECT_PROMPT
-    raise SystemExit(run_cmd())
+        raise SystemExit("MMStar wrapper accepts only the mm_star dataset")
+    if not native:
+        adapter.MULT_CHOICE_PROMPT = DIRECT_PROMPT
+    with trace_requests():
+        raise SystemExit(run_cmd())

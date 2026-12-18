@@ -219,10 +219,16 @@ def rescore(path, *, max_budget_exhausted_rate=None, min_parseable_rate=None):
     parameters = dict(config["evaluator"].get("parameters") or {})
     audit = audit_metadata(records, stats, parameters)
     metadata = result["metadata"]
-    for key in ("parse_audit", "quality_gate"):
+    for key in ("parse_audit", "response_audit", "quality_gate"):
         if key in metadata:
+            expected = audit.get(key)
+            if key == "response_audit" and isinstance(metadata[key], dict):
+                # Earlier audits did not report normal stops at the token limit.
+                if "stop_at_limit_count" not in metadata[key]:
+                    expected = expected.copy()
+                    del expected["stop_at_limit_count"]
             _require(
-                metadata[key] == audit.get(key),
+                metadata[key] == expected,
                 f"published {key} disagrees with the evidence",
             )
     if max_budget_exhausted_rate is not None or min_parseable_rate is not None:

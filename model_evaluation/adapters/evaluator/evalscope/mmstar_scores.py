@@ -54,6 +54,79 @@ class _Prediction(NamedTuple):
     input_tokens: int
     output_tokens: int
     issue: str | None
+    repeated_tail: bool
+
+
+def _repeated_tail(content):
+    """Report three consecutive copies of an 8–2048 character suffix.
+
+    Use the raw completion so an unfinished <think> is still diagnosable.
+    Check each structured content block separately. This does not gate scores.
+    """
+    if isinstance(content, list):
+        # _visible already validated the text and reasoning blocks.
+        return any(_repeated_tail(part[part["type"]]) for part in content)
+    for width in range(8, min(2048, len(content) // 3) + 1):
+        if content[-1] != content[-width - 1]:
+            continue
+        if content.endswith(content[-width:] * 3):
+            return True
+    return False
+
+
+class _Review(NamedTuple):
+    target: str
+    native: int
+    extraction: str
+
+
+def _native_extraction(score, target):
+    """Identify evidence consistent with EvalScope 1.10's last-uppercase fallback."""
+    text = score.get("prediction")
+    if not isinstance(text, str) or score.get("extracted_prediction") != target:
+        return "unknown"
+    # A marked answer in a paragraph can earn native credit without fallback.
+    if re.search(r"(?i)ANSWER\s*:\s*[A-Za-z\d ,]+(?:[^\w]|$)", text):
+        return "marked"
+    for i in range(len(text) - 1, -1, -1):
+        if text[i].isupper():
+            if text[i] != target:
+                return "unknown"
+            if (i and text[i - 1].isalpha()) or text[i + 1 : i + 2].isalpha():
+                return "fallback_word_letter"
+            return "fallback_other"
+    return "unknown"
+
+
+def _response_audit(records, budget):
+    """Summarize response patterns separately from the score and optional gates."""
+    answers, targets, rejected = Counter(), Counter(), Counter()
+    repeated = repeated_at_limit = stop_at_limit = 0
+    for identity, prediction in records["predictions"].items():
+        review = records["reviews"][identity]
+        targets[review.target] += 1
+        if prediction.answer:
+            answers[prediction.answer] += 1
+        elif review.native:
+            rejected[review.extraction] += 1
+        # EOS can be the final allowed token. Do not override the reported stop.
+        if prediction.reason == "stop" and prediction.output_tokens == budget:
+            stop_at_limit += 1
+        if prediction.repeated_tail:
+            repeated += 1
+            repeated_at_limit += prediction.reason == "max_tokens"
+    return {
+        "canonical_answer_counts": {letter: answers[letter] for letter in "ABCD"},
+        "target_counts": {letter: targets[letter] for letter in "ABCD"},
+        "stop_at_limit_count": stop_at_limit,
+        "repeated_tail_count": repeated,
+        "repeated_tail_at_limit_count": repeated_at_limit,
+        "native_correct_unparseable_count": sum(rejected.values()),
+        "native_correct_unparseable_by_extraction": {
+            key: rejected[key]
+            for key in ("marked", "fallback_word_letter", "fallback_other", "unknown")
+        },
+    }
 
 
 def _parse_issue(text, mode, unclosed):
@@ -75,7 +148,7 @@ def _parse_issue(text, mode, unclosed):
 def audit_metadata(records, stats, parameters):
     issues = Counter()
     for identity, prediction in records["predictions"].items():
-        target, native = records["reviews"][identity]
+        target, native, _ = records["reviews"][identity]
         correct = prediction.answer == target
         if correct != bool(native):
             issues["canonical_only_correct" if correct else "native_only_correct"] += 1
@@ -106,7 +179,10 @@ def audit_metadata(records, stats, parameters):
     }
     audit["parseable_rate"] = stats["answer_coverage"]
     audit["budget_exhausted_rate"] = stats["max_tokens"] / stats["total"]
-    metadata = {"parse_audit": audit}
+    metadata = {
+        "parse_audit": audit,
+        "response_audit": _response_audit(records, stats["protocol"]["max_tokens"]),
+    }
     checks = {}
     for key, metric in (
         ("max_budget_exhausted_rate", "budget_exhausted_rate"),
@@ -163,12 +239,14 @@ def projection(task, context_length):
     def project(kind, row, identity):
         if kind == "reviews":
             target = row.get("target")
-            native = row["sample_score"]["score"]["value"].get("acc")
+            score = row["sample_score"]["score"]
+            native = score["value"].get("acc")
             if target not in ("A", "B", "C", "D") or native not in (0, 1):
                 _invalid(
                     f"missing target or binary native review accuracy for {identity}"
                 )
-            return target, native
+            extraction = _native_extraction(score, target) if native else "unknown"
+            return _Review(target, native, extraction)
         output = row["model_output"]
         if len(output["choices"]) != 1:
             _invalid(f"expected one model choice for {identity}")
@@ -195,7 +273,8 @@ def projection(task, context_length):
         text, unclosed = _visible(choice.get("message"))
         answer = _answer(text, protocol["mode"])
         issue = None if answer else _parse_issue(text, protocol["mode"], unclosed)
-        return _Prediction(reason, answer, input_tokens, used, issue)
+        repeated = _repeated_tail(choice["message"]["content"])
+        return _Prediction(reason, answer, input_tokens, used, issue, repeated)
 
     return protocol, project
 
@@ -209,7 +288,7 @@ def reconcile(protocol, records, rows, details, capacity):
     for identity, prediction in records["predictions"].items():
         reason, answer = prediction.reason, prediction.answer
         max_input_tokens = max(max_input_tokens, prediction.input_tokens)
-        target, native = records["reviews"][identity]
+        target, native, _ = records["reviews"][identity]
         termination[reason] += 1
         termination["answered" if answer else f"{reason}_no_answer"] += 1
         total = totals[identity[0]]

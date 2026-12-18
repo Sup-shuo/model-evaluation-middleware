@@ -16,7 +16,7 @@ For a native multimodal checkpoint, specify its catalog ID directly. To reuse an
 
 Use EvalScope 1.10.0 in the selected evaluator environment. Declare `evaluator.parameters.mmstar_answer_protocol` and a positive integer `max_tokens` for every MMStar run. They are part of the bound task identity. The serving context length must exceed the budget; for attached and external services, an endpoint profile alone does not prove capacity. Size the context to also fit the largest image plus prompt. No budget is silently supplied or increased.
 
-The image probe checks that the service accepts an image, not that the largest evaluation input fits. For a new checkpoint or processor configuration, check the input token usage of a representative large MMStar image-and-text request on the actual service. Leave room for the chat template and visual tokens as well as the configured output budget; an HTTP success on a short smoke case alone does not establish this.
+The image probe sends the same inline PNG twice. The second question is longer and must increase `usage.prompt_tokens`. If this check fails, inspect the text field consumed by the chat template and the service's token accounting. This detects a dropped question without requiring a particular model answer. It cannot prove that every input was rendered correctly. For a new checkpoint or processor configuration, check the input token usage of a representative large MMStar image-and-text request on the actual service. Leave room for the chat template and visual tokens as well as the configured output budget; an HTTP success on a short smoke case alone does not establish this.
 
 Before publishing a new score, every prediction must report input tokens, and `input_tokens + max_tokens` must fit the serving context even when that prediction stopped early. A validly recorded stop without an answer still counts in the denominator. The result records the effective serving context, its source, and the largest measured input token count.
 
@@ -39,8 +39,18 @@ python -B scripts/check_mmstar_resume.py "$run_dir" --plan "$execution_plan" --v
 
 The JSON lists global indices for matched pairs and records found on only one side. Each match checks the subset-local position, dataset identity, prompt, image bytes, reference answer, model output and token budget. The command leaves the archive untouched and never starts a service or writes a cache. It reports `can_resume: false` and exits nonzero because the archived model path and configuration cannot establish the identity of the loaded weights. A diagnostic count cannot serve as a published score.
 
+## Diagnosing differences between runs
+
+EvalScope uses the smaller of the requested `eval_batch_size` (default 8) and the service's `limits.recommended_concurrency` when declared. The evaluator process metadata records the requested size, the recommendation and the effective size. A change in effective batch size can affect reproducibility.
+
+For the default MMStar CLI, look for `MMSTAR_REQUEST_AUDIT` in the evaluation log. Each profile counts HTTP attempts with the same observed numeric sampling parameters after SDK serialization. Retries count separately. `peak_client_inflight` measures overlapping client calls. Server scheduling and batch composition require separate backend evidence. Check `http_attempts` and `unreadable` before drawing conclusions. A custom evaluator executable may bypass this instrumentation. The audit omits prompts, images, credentials, headers and URLs.
+
+Result metadata and the offline rescore report include `response_audit`. Compare the canonical answer distribution against the targets and inspect repeated suffixes, native-only hits on unparseable responses, and `stop_at_limit_count`. A stop exactly at the limit can be a legitimate EOS. Verify the last generated token and EOS settings before classifying it as truncation. These are diagnostics and leave both scoring rules unchanged.
+
 ## 中文速查
 
 使用已有的完整图文权重时，直接配置它的模型 ID。如果同一模型有文本版和保留视觉的派生版，可以在模型目录声明 `metadata.artifacts_by_modality.image_text`，并在本次评测为该模型启用 `select_artifact_by_modality`。先替换示例中的路径，再运行上面的命令。纯语言派生不能用于 MMStar；MTP 是否保留与能否接收图片是两件事。验收看全量样本、图片和评分记录，不只看有没有总分。
+
+同一图片配两种长度的问题做预检。若输入词元数未增加，先排查模板是否丢失题干以及服务的用量统计。有效并发取请求批量和服务声明上限中的较小值。默认入口在评估日志记录 `MMSTAR_REQUEST_AUDIT`，其中客户端峰值不能直接当成服务端批次。离线复算的 `response_audit` 只提供诊断，不改变两套评分。
 
 全量评测中断后，上面的只读命令可核对已配对的全局题号和缺失记录。旧档无法证明实际加载的权重仍与当前文件一致，命令以非零状态退出，不会启动服务或复用缓存。

@@ -379,7 +379,8 @@ class MMStarTests(unittest.TestCase):
         with patch.object(impl, "require_chat_image"):
             process = impl.plan_evaluate(request, {})["process"]
         argv = process["argv"]
-        self.assertEqual(argv[:2], ["evalscope", "eval"])
+        self.assertEqual(Path(argv[1]).name, "mmstar_cli.py")
+        self.assertEqual(argv[2:4], ["--native-prompt", "eval"])
         generation = json.loads(argv[argv.index("--generation-config") + 1])
         self.assertEqual(generation["max_tokens"], self.budget)
         recorded = process["metadata"]["comparison_generation"]

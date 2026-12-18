@@ -247,14 +247,32 @@ def plan_evaluate(i, c):
         raise AdapterError("CONFIG_INVALID", "EvalScope task_id is missing")
 
     if (task.get("metadata") or {}).get("input_modality") == "image_text":
-        require_chat_image(api_root + "/chat/completions", model_id)
+        require_chat_image(
+            api_root + "/chat/completions", model_id, verify_text=bool(mmstar)
+        )
 
     output = Path(i["output_root"]).resolve()
     executable = str(params.get("executable") or "evalscope")
     command = [executable]
-    if mmstar and mmstar["mode"] == "direct":
+    if mmstar and executable == "evalscope":
         command = ["python", str(Path(__file__).with_name("mmstar_cli.py").resolve())]
-    eval_batch_size = int(params.get("eval_batch_size", 8))
+        if mmstar["mode"] == "thinking":
+            command.append("--native-prompt")
+    # EvalScope uses eval_batch_size as the worker count for OpenAI requests.
+    requested_batch_size = params.get("eval_batch_size", 8)
+    limits = service.get("limits") or {}
+    if type(requested_batch_size) is not int or requested_batch_size < 1:
+        raise AdapterError(
+            "CONFIG_INVALID", "eval_batch_size must be a positive integer"
+        )
+    eval_batch_size = requested_batch_size
+    if "recommended_concurrency" in limits:
+        concurrency = limits["recommended_concurrency"]
+        if type(concurrency) is not int or concurrency < 1:
+            raise AdapterError(
+                "CONFIG_INVALID", "recommended_concurrency must be a positive integer"
+            )
+        eval_batch_size = min(requested_batch_size, concurrency)
     argv = command + [
         "eval",
         "--model",
@@ -319,6 +337,8 @@ def plan_evaluate(i, c):
             "task_id": task_id,
             "comparison_evaluator": {
                 "eval_batch_size": eval_batch_size,
+                "requested_eval_batch_size": requested_batch_size,
+                "recommended_concurrency": limits.get("recommended_concurrency"),
                 "dataset_hub": str(dataset_hub) if dataset_hub else None,
             },
             "comparison_generation": {
