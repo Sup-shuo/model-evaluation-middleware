@@ -23,8 +23,8 @@ def backend_task_inputs(plan: dict) -> dict:
         protocol = parameters.get(f"{benchmark_id}_answer_protocol")
     if isinstance(protocol, str):
         result["answer_protocol"] = protocol
-    if parameters.get("thinking_mode") == "required":
-        result["thinking_mode"] = "required"
+    if parameters.get("thinking_mode") in ("required", "enabled", "disabled"):
+        result["thinking_mode"] = parameters["thinking_mode"]
     return result
 
 

@@ -26,6 +26,34 @@ def request(body):
 
 
 class RequestAuditTests(unittest.TestCase):
+    def test_reject_ignored_template_switch(self):
+        reply = {
+            "choices": [{"message": {"content": "red"}}],
+            "usage": {"prompt_tokens": 43},
+        }
+        with (
+            patch(
+                "model_evaluation.sdk.openai_image.request_json",
+                return_value=(200, reply),
+            ),
+            self.assertRaisesRegex(AdapterError, "enable_thinking"),
+        ):
+            require_chat_image("url", "model", enable_thinking=False)
+        audit = RequestAudit(False)
+        with audit.observe(
+            request(b'{"chat_template_kwargs":{"enable_thinking":false}}')
+        ):
+            pass
+        self.assertIs(
+            audit.summary()["profiles"][0]["parameters"]["enable_thinking"], False
+        )
+        for body in (b"{}", b'{"chat_template_kwargs":{"enable_thinking":true}}'):
+            with (
+                self.assertRaisesRegex(RuntimeError, "thinking_mode"),
+                audit.observe(request(body)),
+            ):
+                self.fail("request should not be sent")
+
     def test_only_numeric_profile_and_observed_overlap(self):
         audit = RequestAudit()
         req = request(

@@ -402,6 +402,53 @@ class MMStarTests(unittest.TestCase):
         )
         self.assertNotIn("Think step by step", mmstar_cli.DIRECT_PROMPT)
 
+    def test_template_switch_bound_probed_sent_and_rescored(self):
+        self.parameters["mmstar_answer_protocol"] = "direct"
+        original = self.task()
+        self.parameters["thinking_mode"] = "default"
+        self.assertEqual(self.task(), original)
+        for mode, enabled in (("enabled", True), ("disabled", False)):
+            self.parameters["thinking_mode"] = mode
+            task = self.task()
+            self.assertNotEqual(
+                task["protocol_fingerprint"], original["protocol_fingerprint"]
+            )
+            request = {
+                "task": task,
+                "evaluation": {"parameters": self.parameters},
+                "output_root": str(self.root),
+                "service": self.service,
+            }
+
+            def probe(url, *, payload, **kwargs):
+                flag = payload["chat_template_kwargs"]["enable_thinking"]
+                question = payload["messages"][0]["content"][0]["text"]
+                return 200, {
+                    "choices": [{"message": {"content": "red"}}],
+                    "usage": {"prompt_tokens": len(question) + 2 * flag},
+                }
+
+            with patch(
+                "model_evaluation.sdk.openai_image.request_json", side_effect=probe
+            ) as http:
+                argv = impl.plan_evaluate(request, {})["process"]["argv"]
+            self.assertEqual(
+                [
+                    c.kwargs["payload"]["chat_template_kwargs"]["enable_thinking"]
+                    for c in http.call_args_list
+                ],
+                [enabled, not enabled, enabled],
+            )
+            generation = json.loads(argv[argv.index("--generation-config") + 1])
+            self.assertIs(
+                generation["extra_body"]["chat_template_kwargs"]["enable_thinking"],
+                enabled,
+            )
+            protocol = self.normalize(task)["metadata"]["mmstar_answer_protocol"][
+                "protocol"
+            ]
+            self.assertEqual(protocol["thinking_mode"], mode)
+
     def test_actual_largest_input_must_leave_room_even_when_output_stops_early(self):
         usage = self.rows[2][0]["model_output"]["usage"]
         usage["input_tokens"] = self.service["context_length"] - self.budget

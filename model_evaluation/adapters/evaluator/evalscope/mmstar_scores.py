@@ -221,6 +221,7 @@ def projection(task, context_length):
             {
                 "mmstar_answer_protocol": protocol.get("mode"),
                 "max_tokens": protocol.get("max_tokens"),
+                "thinking_mode": protocol.get("thinking_mode", "default"),
             }
         )
     except AdapterError as exc:

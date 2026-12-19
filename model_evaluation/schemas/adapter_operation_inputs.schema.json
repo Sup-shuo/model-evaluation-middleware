@@ -4,7 +4,7 @@
       "additionalProperties": false,
       "properties": {
         "answer_protocol": {"type": "string"},
-        "thinking_mode": {"enum": ["required"]},
+        "thinking_mode": {"enum": ["required", "enabled", "disabled"]},
         "input_modality": {"type": "string"},
         "deployment": {
           "$ref": "deployment_profile.schema.json"
@@ -35,7 +35,7 @@
       "additionalProperties": false,
       "properties": {
         "answer_protocol": {"type": "string"},
-        "thinking_mode": {"enum": ["required"]},
+        "thinking_mode": {"enum": ["required", "enabled", "disabled"]},
         "input_modality": {"type": "string"},
         "deployment": {
           "$ref": "deployment_profile.schema.json"
@@ -170,7 +170,7 @@
       "additionalProperties": false,
       "properties": {
         "answer_protocol": {"type": "string"},
-        "thinking_mode": {"enum": ["required"]},
+        "thinking_mode": {"enum": ["required", "enabled", "disabled"]},
         "deployment": {"$ref": "deployment_profile.schema.json"},
         "input_modality": {"type": "string"},
         "model": {"$ref": "model_spec.schema.json"}

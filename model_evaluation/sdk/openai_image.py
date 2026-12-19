@@ -7,14 +7,30 @@ from model_evaluation.sdk.runtime import AdapterError
 _IMAGE = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAeUlEQVR4nO3PQQkAMAzAwEqpf1WTMhF7HINABFzm7H7dcEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFj12kKwEPu0W5YAAAAABJRU5ErkJggg=="
 
 
-def require_chat_image(url: str, model: str, *, verify_text: bool = False) -> None:
+def require_chat_image(
+    url: str,
+    model: str,
+    *,
+    verify_text: bool = False,
+    enable_thinking: bool | None = None,
+) -> None:
     question = "What color is the image? Reply with one word."
-    first = _probe(url, model, question)
+    first = _probe(url, model, question, enable_thinking)
+    if enable_thinking is not None:
+        opposite = _probe(url, model, question, not enable_thinking)
+        if first is None or opposite is None or first == opposite:
+            raise AdapterError(
+                "COMPATIBILITY_ERROR",
+                "Cannot verify enable_thinking: missing or identical prompt_tokens for opposite template settings",
+            )
     if verify_text:
         # The image and task stay fixed. Templates consuming chunk.content
         # instead of chunk.text can silently drop both questions.
         second = _probe(
-            url, model, "Inspect the whole picture carefully. " * 4 + question
+            url,
+            model,
+            "Inspect the whole picture carefully. " * 4 + question,
+            enable_thinking,
         )
         if first is None or second is None or second <= first:
             raise AdapterError(
@@ -25,7 +41,9 @@ def require_chat_image(url: str, model: str, *, verify_text: bool = False) -> No
             )
 
 
-def _probe(url: str, model: str, question: str) -> int | None:
+def _probe(
+    url: str, model: str, question: str, enable_thinking: bool | None
+) -> int | None:
     payload = {
         "model": model,
         "messages": [
@@ -40,6 +58,8 @@ def _probe(url: str, model: str, question: str) -> int | None:
         "max_tokens": 8,
         "temperature": 0,
     }
+    if enable_thinking is not None:
+        payload["chat_template_kwargs"] = {"enable_thinking": enable_thinking}
     try:
         _, reply = request_json(url, method="POST", payload=payload, timeout=20)
     except AdapterError as exc:

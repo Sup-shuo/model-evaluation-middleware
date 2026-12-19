@@ -249,6 +249,16 @@ class ThinkingTests(LocalCheckpoint):
         with self.assertRaises(AdapterExecutionError):
             check_backend_inputs(app.registry, plan)
 
+    def test_explicit_template_switch_conflicts(self):
+        self.write("tokenizer_config.json", {"chat_template": DISABLED})
+        self.inputs["thinking_mode"] = "enabled"
+        with self.assertRaisesRegex(AdapterError, "forces enable_thinking"):
+            dispatch_inputs.check_inputs(self.inputs, {})
+        self.inputs["thinking_mode"] = "disabled"
+        self.params["thinking_mode"] = "required"
+        with self.assertRaisesRegex(AdapterError, "requires thinking"):
+            dispatch_inputs.check_inputs(self.inputs, {})
+
     def test_external_tokenizer_controls_effective_template(self):
         self.write("tokenizer_config.json", {"chat_template": DISABLED})
         external = self.root / "separate"

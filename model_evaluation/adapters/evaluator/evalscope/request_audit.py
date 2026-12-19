@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from threading import Lock
 from unittest.mock import patch
 
-# Only numeric generation settings. Never serialize messages, URLs or headers.
+# Only numeric settings and the boolean template switch. Never serialize messages, URLs or headers.
 _FIELDS = (
     "seed",
     "temperature",
@@ -22,7 +22,8 @@ _FIELDS = (
 
 
 class RequestAudit:
-    def __init__(self):
+    def __init__(self, expected_thinking=None):
+        self.expected_thinking = expected_thinking
         self.lock = Lock()
         self.active = self.peak = self.unreadable = 0
         self.profiles = Counter()
@@ -41,6 +42,12 @@ class RequestAudit:
                 for name in _FIELDS
                 if type(body.get(name)) in (int, float) and math.isfinite(body[name])
             )
+            kwargs = body.get("chat_template_kwargs")
+            thinking = (
+                kwargs.get("enable_thinking") if isinstance(kwargs, dict) else None
+            )
+            if type(thinking) is bool:
+                profile += (("enable_thinking", thinking),)
             del body
         except (ValueError, AttributeError, TypeError, RuntimeError, OverflowError):
             # Observation must not consume a streaming body or break the request.
@@ -53,6 +60,13 @@ class RequestAudit:
             self.active += 1
             self.peak = max(self.peak, self.active)
         try:
+            if self.expected_thinking is not None and (
+                profile is None
+                or dict(profile).get("enable_thinking") is not self.expected_thinking
+            ):
+                raise RuntimeError(
+                    "MMStar serialized request disagrees with thinking_mode"
+                )
             yield
         finally:
             with self.lock:
@@ -72,12 +86,12 @@ class RequestAudit:
 
 
 @contextmanager
-def trace_requests():
+def trace_requests(expected_thinking=None):
     # EvalScope 1.10 uses the OpenAI SDK's sync and async default HTTP clients.
     # Intercept after extra_body merging, with the SDK's own retries and timeouts.
     from openai import DefaultAsyncHttpxClient, DefaultHttpxClient
 
-    audit = RequestAudit()
+    audit = RequestAudit(expected_thinking)
     send = DefaultHttpxClient.send
     async_send = DefaultAsyncHttpxClient.send
 
@@ -95,5 +109,9 @@ def trace_requests():
             patch.object(DefaultAsyncHttpxClient, "send", traced_async),
         ):
             yield
+            if expected_thinking is not None and not audit.profiles:
+                raise RuntimeError(
+                    "No MMStar requests observed for explicit thinking_mode"
+                )
     finally:
         print("MMSTAR_REQUEST_AUDIT " + json.dumps(audit.summary()), flush=True)

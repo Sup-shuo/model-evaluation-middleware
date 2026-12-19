@@ -21,7 +21,23 @@ The image probe sends the same inline PNG twice. The second question is longer a
 Before publishing a new score, every prediction must report input tokens, and `input_tokens + max_tokens` must fit the serving context even when that prediction stopped early. A validly recorded stop without an answer still counts in the denominator. The result records the effective serving context, its source, and the largest measured input token count.
 
 - [Thinking](../examples/mmstar/evaluation.yaml) uses the native EvalScope step-by-step prompt and a 32768-token budget. The final visible line must be `ANSWER: A` (or B, C, D; brackets around the letter are accepted).
-- [Direct](../examples/mmstar/evaluation-direct.yaml) uses EvalScope 1.10.0 with the stock `evalscope` CLI in the selected Python environment. Only that invocation's MMStar prompt changes: it asks for exactly one line, `ANSWER: A` (or B, C, D). A bare option letter is also accepted. This changes the prompt, not model-side thinking, and still counts all generated tokens toward the declared budget.
+- [Direct](../examples/mmstar/evaluation-direct.yaml) uses EvalScope 1.10.0 with the stock `evalscope` CLI in the selected Python environment. Only that invocation's MMStar prompt changes: it asks for exactly one line, `ANSWER: A` (or B, C, D). A bare option letter is also accepted. All generated tokens count toward the declared budget. The prompt alone leaves template thinking at its model default.
+
+### Controlling template thinking
+
+For a switchable template such as Qwen3.5, set these fields under `evaluator.parameters` for a direct-answer smoke run.
+
+```yaml
+mmstar_answer_protocol: direct
+thinking_mode: disabled
+max_tokens: 1024
+max_budget_exhausted_rate: 0
+min_parseable_rate: 1
+```
+
+Omitting `thinking_mode` or selecting `default` preserves the original request and protocol. The legacy `required` check rejects templates known to force thinking off. Use `enabled` or `disabled` to send an explicit boolean via `chat_template_kwargs.enable_thinking` with the stock EvalScope CLI. A backend requiring thinking conflicts with `disabled`.
+
+Before evaluation, the service must report different prompt token counts for the same image and question with opposite switch values. This conservative check rejects equal-length renderings too. The request audit checks the serialized switch on every call. Check `MMSTAR_REQUEST_AUDIT` in the evaluation log, then inspect `metadata.mmstar_answer_protocol.protocol`, `metadata.parse_audit` and `metadata.quality_gate.passed` in the result. The example thresholds require every smoke answer to parse and no budget stops. They flag quality separately from execution success. Use the same explicit mode and budget for the baseline and all comparison runs.
 
 For a full result, the MMStar preset checks the validation split (six categories of 250), image-bearing predictions and matching reviews. Canonical accuracy keeps every validly recorded sample in its denominator. A budget stop without a legitimate final answer scores zero, even if EvalScope's native fallback found the correct letter. Invalid answers on ordinary stops also score zero. Canonical metadata reports normal and budget stops, no-answer counts, and answer coverage; native reports and sample files remain intact. A request error, context overflow, unknown finish, or missing/inconsistent evidence invalidates the result. A smoke run is for integration, not a benchmark score. Older archived results are not retroactively validated.
 

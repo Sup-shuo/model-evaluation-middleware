@@ -5,7 +5,7 @@
   "additionalProperties": false,
   "dependentRequired": {"mmstar_answer_protocol": ["max_tokens"]},
   "properties": {
-    "thinking_mode": {"enum": ["required"]},
+    "thinking_mode": {"enum": ["default", "enabled", "disabled", "required"]},
     "executable": {"type": "string", "minLength": 1},
     "expected_version": {"type": "string", "minLength": 1},
     "eval_batch_size": {"type": "integer", "minimum": 1},

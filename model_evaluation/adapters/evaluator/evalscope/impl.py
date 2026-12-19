@@ -161,6 +161,10 @@ def _generation_config(params: dict) -> dict:
 
 def _check_mmstar_protocol(task, params):
     if not is_mmstar(task):
+        if params.get("thinking_mode") in ("enabled", "disabled"):
+            raise AdapterError(
+                "CONFIG_INVALID", "Explicit thinking_mode requires MMStar"
+            )
         return None
     protocol = answer_protocol(params)
     metadata = task.get("metadata") or {}
@@ -179,13 +183,12 @@ def _check_mmstar_protocol(task, params):
 
 
 def _check_mmstar_executable(protocol, params):
-    if (
-        protocol["mode"] == "direct"
-        and params.get("executable", "evalscope") != "evalscope"
-    ):
+    if (protocol["mode"] == "direct" or "thinking_mode" in protocol) and params.get(
+        "executable", "evalscope"
+    ) != "evalscope":
         raise AdapterError(
             "CONFIG_INVALID",
-            "MMStar direct uses the selected environment's EvalScope Python CLI",
+            "MMStar direct or explicit thinking_mode uses the selected environment's EvalScope Python CLI",
         )
 
 
@@ -226,6 +229,11 @@ def plan_evaluate(i, c):
                 "MMStar context_length must be known and exceed max_tokens; leave room for the input",
             )
     generation = _generation_config(params)
+    thinking = (mmstar or {}).get("thinking_mode")
+    if thinking:
+        generation["extra_body"] = {
+            "chat_template_kwargs": {"enable_thinking": thinking == "enabled"}
+        }
     execution = evaluation.get("execution") or {}
     sample_limit = execution.get("sample_limit", params.get("limit"))
     auth = service.get("auth") or {"mode": "none"}
@@ -246,9 +254,12 @@ def plan_evaluate(i, c):
     if not task_id:
         raise AdapterError("CONFIG_INVALID", "EvalScope task_id is missing")
 
-    if (task.get("metadata") or {}).get("input_modality") == "image_text":
+    if thinking or (task.get("metadata") or {}).get("input_modality") == "image_text":
         require_chat_image(
-            api_root + "/chat/completions", model_id, verify_text=bool(mmstar)
+            api_root + "/chat/completions",
+            model_id,
+            verify_text=bool(mmstar),
+            enable_thinking=thinking == "enabled" if thinking else None,
         )
 
     output = Path(i["output_root"]).resolve()

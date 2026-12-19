@@ -79,6 +79,8 @@ def comparison_conditions(
                 ),
             }
         )
+        if parameters.get("thinking_mode") in ("enabled", "disabled"):
+            alignment["Requested template thinking"] = parameters["thinking_mode"]
     if framework == "lm_eval":
         effective = recorded.get("evaluator") or {}
         alignment.update(

@@ -1,6 +1,7 @@
 """Run EvalScope 1.10.0 with a scoped MMStar prompt and request audit."""
 
 import importlib
+import json
 import sys
 
 VERSION = "1.10.0"
@@ -47,5 +48,12 @@ if __name__ == "__main__":
         raise SystemExit("MMStar wrapper accepts only the mm_star dataset")
     if not native:
         adapter.MULT_CHOICE_PROMPT = DIRECT_PROMPT
-    with trace_requests():
-        raise SystemExit(run_cmd())
+    generation = json.loads(sys.argv[sys.argv.index("--generation-config") + 1])
+    expected = (
+        generation.get("extra_body", {})
+        .get("chat_template_kwargs", {})
+        .get("enable_thinking")
+    )
+    with trace_requests(expected):
+        status = run_cmd()
+    raise SystemExit(status)

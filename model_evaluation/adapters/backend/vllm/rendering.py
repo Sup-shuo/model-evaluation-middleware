@@ -51,14 +51,19 @@ def rendering(inputs, context, tokenizer):
         )
     if content is None and visual_input(inputs) and traits["structured_content"]:
         content, origin = "openai", "detected"
-    required = "required" in (inputs.get("thinking_mode"), params.get("thinking_mode"))
+    mode = inputs.get("thinking_mode") or params.get("thinking_mode") or "default"
+    if mode == "disabled" and params.get("thinking_mode") == "required":
+        raise AdapterError(
+            "CONFIG_CONFLICT", "Backend requires thinking but evaluator disables it"
+        )
+    required = mode in ("required", "enabled")
     facts = {
         "external_tokenizer": external,
         "chat_template_source": source,
         "chat_template_content_format": content or "auto",
         "content_format_source": origin,
         "thinking_forced_off": traits["thinking_forced_off"] if template else None,
-        "thinking_mode": "required" if required else "default",
+        "thinking_mode": mode,
     }
     if inputs.get("answer_protocol") in ("thinking", "direct"):
         facts["answer_protocol"] = inputs["answer_protocol"]

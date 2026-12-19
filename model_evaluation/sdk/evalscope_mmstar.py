@@ -22,7 +22,12 @@ def answer_protocol(parameters):
             "CONFIG_INVALID",
             "MMStar requires explicit mmstar_answer_protocol (thinking or direct) and max_tokens",
         )
-    return {"mode": mode, "max_tokens": budget, "version": 1}
+    thinking = parameters.get("thinking_mode", "default")
+    if thinking in ("default", "required"):
+        return {"mode": mode, "max_tokens": budget, "version": 1}
+    if thinking not in ("enabled", "disabled"):
+        raise AdapterError("CONFIG_INVALID", "Invalid MMStar thinking_mode")
+    return {"mode": mode, "max_tokens": budget, "version": 2, "thinking_mode": thinking}
 
 
 def is_mmstar(task):
