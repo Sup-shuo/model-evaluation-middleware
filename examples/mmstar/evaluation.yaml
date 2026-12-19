@@ -15,6 +15,7 @@ evaluator:
     metric_maps: {mmstar: {mean_acc: accuracy}}
     temperature: 0.0
     seed: 42
+    mmstar_standard: unified
     mmstar_answer_protocol: thinking
     max_tokens: 32768
 offline: false

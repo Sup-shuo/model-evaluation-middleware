@@ -41,9 +41,9 @@ def _answer(text, mode):
     marked = re.fullmatch(
         r"ANSWER:[ \t]*(?:\[([A-D])\]|([A-D]))", last.strip(), re.IGNORECASE
     )
-    if marked and (mode == "thinking" or text == last):
+    if marked and (mode in ("thinking", "unified") or text == last):
         return (marked[1] or marked[2]).upper()
-    if mode == "direct" and re.fullmatch(r"[A-D]", text, re.IGNORECASE):
+    if mode in ("direct", "unified") and re.fullmatch(r"[A-D]", text, re.IGNORECASE):
         return text.upper()
     return None
 
@@ -55,6 +55,7 @@ class _Prediction(NamedTuple):
     output_tokens: int
     issue: str | None
     repeated_tail: bool
+    unified_answer: str | None
 
 
 def _repeated_tail(content):
@@ -183,6 +184,8 @@ def audit_metadata(records, stats, parameters):
         "parse_audit": audit,
         "response_audit": _response_audit(records, stats["protocol"]["max_tokens"]),
     }
+    if stats["protocol"]["version"] == 3:
+        parameters = {"max_budget_exhausted_rate": 0.01, "min_parseable_rate": 0.95}
     checks = {}
     for key, metric in (
         ("max_budget_exhausted_rate", "budget_exhausted_rate"),
@@ -221,6 +224,11 @@ def projection(task, context_length):
             {
                 "mmstar_answer_protocol": protocol.get("mode"),
                 "max_tokens": protocol.get("max_tokens"),
+                **(
+                    {"mmstar_standard": protocol["mmstar_standard"]}
+                    if "mmstar_standard" in protocol
+                    else {}
+                ),
                 "thinking_mode": protocol.get("thinking_mode", "default"),
             }
         )
@@ -236,6 +244,9 @@ def projection(task, context_length):
     budget = protocol["max_tokens"]
     if type(context_length) is not int or context_length <= budget:
         _invalid("missing or invalid serving context length")
+
+    if protocol.get("mmstar_standard") == "unified" and context_length < budget + 8192:
+        _invalid("context length disagrees with unified MMStar standard")
 
     def project(kind, row, identity):
         if kind == "reviews":
@@ -272,10 +283,13 @@ def projection(task, context_length):
                 f"max_tokens={budget} exceeds context_length={context_length}"
             )
         text, unclosed = _visible(choice.get("message"))
-        answer = _answer(text, protocol["mode"])
+        unified = _answer(text, "unified")
+        answer = (
+            unified if protocol["version"] == 3 else _answer(text, protocol["mode"])
+        )
         issue = None if answer else _parse_issue(text, protocol["mode"], unclosed)
         repeated = _repeated_tail(choice["message"]["content"])
-        return _Prediction(reason, answer, input_tokens, used, issue, repeated)
+        return _Prediction(reason, answer, input_tokens, used, issue, repeated, unified)
 
     return protocol, project
 

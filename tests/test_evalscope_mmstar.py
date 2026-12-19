@@ -221,6 +221,28 @@ class MMStarTests(unittest.TestCase):
             result["metadata"]["mmstar_answer_protocol"]["stop_no_answer"], 1
         )
 
+    def test_unified_scoring_is_independent_of_prompt(self):
+        self.rows.clear()
+        self.add("math", 1, "stop", "Explanation.\nANSWER: [A]", "A", 1)
+        self.add("math", 2, "stop", "B", "B", 1)
+        self.add("math", 3, "stop", "<think>Draft\nANSWER: C", "D", 0)
+        self.add("science & technology", 4, "max_tokens", "Guess D", "D", 1)
+        for mode in ("thinking", "direct"):
+            self.parameters.update(
+                mmstar_standard="native", mmstar_answer_protocol=mode
+            )
+            result = self.normalize()
+            self.assertEqual(result["metrics"]["accuracy"]["value"], 0.5)
+            meta = result["metadata"]
+            self.assertFalse(meta["quality_gate"]["passed"])
+            self.assertEqual(meta["mmstar_answer_protocol"]["protocol"]["version"], 3)
+        self.parameters.update(mmstar_standard="unified")
+        with self.assertRaisesRegex(AdapterError, "budget"):
+            self.task()
+        self.parameters.update(max_tokens=16384, thinking_mode="enabled")
+        with self.assertRaisesRegex(AdapterError, "conflicts"):
+            self.task()
+
     def test_parse_audit_is_independent_of_canonical_scoring(self):
         self.parameters["mmstar_answer_protocol"] = "direct"
         self.rows.clear()
@@ -448,6 +470,16 @@ class MMStarTests(unittest.TestCase):
                 "protocol"
             ]
             self.assertEqual(protocol["thinking_mode"], mode)
+
+    def test_unified_context_can_expand_for_large_visual_inputs(self):
+        self.parameters.update(mmstar_standard="unified")
+        self.rows[2][0]["model_output"]["usage"]["input_tokens"] = 8713
+        with self.assertRaisesRegex(AdapterError, "insufficient serving context"):
+            self.normalize()
+        self.service["context_length"] = self.budget + 16384
+        stats = self.normalize()["metadata"]["mmstar_answer_protocol"]
+        self.assertEqual(stats["max_input_tokens"], 8713)
+        self.assertEqual(stats["protocol"]["max_tokens"], self.budget)
 
     def test_actual_largest_input_must_leave_room_even_when_output_stops_early(self):
         usage = self.rows[2][0]["model_output"]["usage"]

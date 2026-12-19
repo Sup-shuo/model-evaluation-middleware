@@ -223,6 +223,14 @@ def plan_evaluate(i, c):
     mmstar = _check_mmstar_protocol(task, params)
     if mmstar:
         context_length, _ = _mmstar_service_capacity(service, "COMPATIBILITY_ERROR")
+        if (
+            mmstar.get("mmstar_standard") == "unified"
+            and context_length < mmstar["max_tokens"] + 8192
+        ):
+            raise AdapterError(
+                "COMPATIBILITY_ERROR",
+                "Unified MMStar requires at least 8192 input tokens in addition to the output budget",
+            )
         if context_length <= mmstar["max_tokens"]:
             raise AdapterError(
                 "COMPATIBILITY_ERROR",

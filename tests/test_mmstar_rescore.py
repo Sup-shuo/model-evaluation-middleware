@@ -24,6 +24,31 @@ def _write(path, value):
 
 
 class MMStarRescoreTests(unittest.TestCase):
+    def test_dual_relative_error_boundary(self):
+        from scripts.rescore_mmstar import ResultProductError, compare_full_reports
+
+        def report(score):
+            return {
+                "comparison_key": {
+                    "release": "model",
+                    "dataset_revision": "rev",
+                    "protocol": {"version": 3},
+                },
+                "run_mode": "full",
+                "sample_count": 1500,
+                "requests_match": True,
+                "unified_rescore": {
+                    "quality_passed": True,
+                    "subsets": dict.fromkeys(range(6), 0.4),
+                },
+                "evalscope_native": {"subsets": dict.fromkeys(range(6), score)},
+            }
+
+        self.assertTrue(compare_full_reports(report(0.42), report(0.4))["passed"])
+        self.assertFalse(compare_full_reports(report(0.424), report(0.4))["passed"])
+        with self.assertRaisesRegex(ResultProductError, "request audits"):
+            compare_full_reports({**report(0.4), "requests_match": False}, report(0.4))
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -228,6 +253,7 @@ class MMStarRescoreTests(unittest.TestCase):
             report["evalscope_native"], {"mean_acc": 1.0, "subsets": {"math": 1.0}}
         )
         self.assertEqual(report["sample_count"], 1)
+        self.assertFalse(report["unified_rescore"]["quality_passed"])
         self.assertTrue(report["published_scores_match"])
         self.assertTrue(report["prediction_review_identities_match"])
         self.assertEqual(report["evidence"]["raw_report"], "raw/framework_result.json")

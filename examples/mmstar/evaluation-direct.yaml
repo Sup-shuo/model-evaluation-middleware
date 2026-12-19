@@ -6,7 +6,7 @@ models:
 benchmarks: [mmstar]
 backend:
   profile: vllm
-  parameters: {max_model_len: 16384}
+  parameters: {max_model_len: 24576}
 evaluator:
   profile: evalscope
   parameters:
@@ -15,7 +15,8 @@ evaluator:
     metric_maps: {mmstar: {mean_acc: accuracy}}
     temperature: 0.0
     seed: 42
+    mmstar_standard: unified
     mmstar_answer_protocol: direct
-    max_tokens: 1024
+    max_tokens: 16384
 offline: false
 execution: {mode: serial, continue_on_error: false}

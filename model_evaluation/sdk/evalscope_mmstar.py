@@ -23,6 +23,40 @@ def answer_protocol(parameters):
             "MMStar requires explicit mmstar_answer_protocol (thinking or direct) and max_tokens",
         )
     thinking = parameters.get("thinking_mode", "default")
+    if "mmstar_standard" in parameters:
+        standard = parameters["mmstar_standard"]
+        if standard not in ("unified", "native") or thinking not in (
+            "enabled",
+            "disabled",
+            "default",
+        ):
+            raise AdapterError(
+                "CONFIG_INVALID", "Invalid MMStar standard or thinking mode"
+            )
+        if thinking != "default" and (thinking == "enabled") != (mode == "thinking"):
+            raise AdapterError(
+                "CONFIG_INVALID", "MMStar prompt conflicts with template switch"
+            )
+        if standard == "unified" and budget != (32768 if mode == "thinking" else 16384):
+            raise AdapterError(
+                "CONFIG_INVALID", "Unexpected unified MMStar output budget"
+            )
+        if (
+            parameters.get("max_budget_exhausted_rate", 0.01) != 0.01
+            or parameters.get("min_parseable_rate", 0.95) != 0.95
+        ):
+            raise AdapterError(
+                "CONFIG_INVALID", "Standard MMStar quality thresholds are fixed"
+            )
+        p = {
+            "mode": mode,
+            "max_tokens": budget,
+            "version": 3,
+            "mmstar_standard": standard,
+        }
+        if thinking != "default":
+            p["thinking_mode"] = thinking
+        return p
     if thinking in ("default", "required"):
         return {"mode": mode, "max_tokens": budget, "version": 1}
     if thinking not in ("enabled", "disabled"):

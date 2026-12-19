@@ -3,8 +3,9 @@
   "$id": "evalscope.user_parameters.schema.json",
   "type": "object",
   "additionalProperties": false,
-  "dependentRequired": {"mmstar_answer_protocol": ["max_tokens"]},
+  "dependentRequired": {"mmstar_standard": ["mmstar_answer_protocol"], "mmstar_answer_protocol": ["max_tokens"]},
   "properties": {
+    "mmstar_standard": {"enum": ["unified", "native"]},
     "thinking_mode": {"enum": ["default", "enabled", "disabled", "required"]},
     "executable": {"type": "string", "minLength": 1},
     "expected_version": {"type": "string", "minLength": 1},

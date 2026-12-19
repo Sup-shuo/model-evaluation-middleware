@@ -7,6 +7,7 @@ import argparse
 import json
 import re
 import sys
+from datetime import datetime
 from pathlib import Path
 from statistics import median
 
@@ -152,6 +153,30 @@ def _generation_statistics(predictions, budget):
     }
 
 
+def _matching_requests(root, count, protocol, generation):
+    path = root / "logs" / "evaluation.log"
+    if not path.is_file():
+        return False
+    marker = "MMSTAR_REQUEST_AUDIT "
+    with path.open(encoding="utf-8", errors="replace") as stream:
+        reports = [
+            json.JSONDecoder().raw_decode(line.split(marker, 1)[1].strip())[0]
+            for line in stream
+            if marker in line
+        ]
+    expected = {**generation, "max_tokens": protocol["max_tokens"]}
+    if "thinking_mode" in protocol:
+        expected["enable_thinking"] = protocol["thinking_mode"] == "enabled"
+    return reports == [
+        {
+            "http_attempts": count,
+            "unreadable": 0,
+            "peak_client_inflight": 1,
+            "profiles": [{"parameters": expected, "attempts": count}],
+        }
+    ]
+
+
 def rescore(path, *, max_budget_exhausted_rate=None, min_parseable_rate=None):
     run = load_run(path)
     _require(
@@ -238,6 +263,31 @@ def rescore(path, *, max_budget_exhausted_rate=None, min_parseable_rate=None):
             parameters["min_parseable_rate"] = min_parseable_rate
         audit = audit_metadata(records, stats, parameters)
 
+    unified = {
+        i: p._replace(answer=p.unified_answer)
+        for i, p in records["predictions"].items()
+    }
+    unified_score, unified_subsets, unified_stats = reconcile(
+        protocol, {**records, "predictions": unified}, rows, details, capacity
+    )
+    valid = unified_stats["answered"]
+    stops = unified_stats["max_tokens"]
+    count = unified_stats["total"]
+
+    terminal = run.terminal()
+    elapsed = (
+        datetime.fromisoformat(terminal["finished_at"])
+        - datetime.fromisoformat(terminal["started_at"])
+    ).total_seconds()
+    params = config["evaluator"].get("parameters", {})
+    generation = {
+        k: params.get(k, v)
+        for k, v in {"seed": 42, "temperature": 0.0, "top_p": 1.0, "top_k": 1}.items()
+    }
+    model = config["model"]
+    origin = (model.get("metadata") or {}).get("derived_from")
+    release = origin.get("ref") if isinstance(origin, dict) else None
+
     def relative(artifact):
         return artifact.relative_to(run.root).as_posix()
 
@@ -247,6 +297,28 @@ def rescore(path, *, max_budget_exhausted_rate=None, min_parseable_rate=None):
         "sample_count": stats["total"],
         "prediction_review_identities_match": True,
         "published_scores_match": True,
+        "run_elapsed_seconds": elapsed,
+        "requests_match": (
+            _matching_requests(run.root, count, protocol, generation)
+            if protocol["version"] == 3
+            else None
+        ),
+        "comparison_key": {
+            "release": release or model.get("source", {}).get("ref"),
+            "dataset_revision": config["benchmark"]["dataset"].get("revision"),
+            "protocol": protocol,
+            "context": capacity[0],
+            "generation": generation,
+        },
+        "unified_rescore": {
+            "accuracy": unified_score,
+            "subsets": unified_subsets,
+            "answered": valid,
+            "budget_stops": stops,
+            "quality_passed": valid * 100 >= 95 * count and stops * 100 <= count,
+            "mean_output_tokens": sum(p.output_tokens for p in unified.values())
+            / count,
+        },
         "canonical": {"accuracy": accuracy, "subsets": subsets},
         "evalscope_native": {"mean_acc": native, "subsets": native_subsets},
         "answer_statistics": stats,
@@ -269,6 +341,40 @@ def rescore(path, *, max_budget_exhausted_rate=None, min_parseable_rate=None):
     }
 
 
+def compare_full_reports(current, baseline):
+    key = current["comparison_key"]
+    _require(
+        key == baseline["comparison_key"]
+        and key["release"]
+        and key["dataset_revision"]
+        and key["protocol"]["version"] == 3,
+        "a matching release, dataset, v3 protocol, context and generation settings are required",
+    )
+    for report in (current, baseline):
+        _require(
+            report["run_mode"] == "full"
+            and report["sample_count"] == 1500
+            and report["requests_match"]
+            and report["unified_rescore"]["quality_passed"],
+            "comparison requires two quality-checked full MMStar runs with matching request audits",
+        )
+    result = {}
+    for metric in ("unified_rescore", "evalscope_native"):
+        hits, ref = (
+            sum(round(value * 250) for value in r[metric]["subsets"].values())
+            for r in (current, baseline)
+        )
+        _require(ref > 0, "relative error is undefined for a zero baseline")
+        result[metric] = {
+            "hits": hits,
+            "baseline_hits": ref,
+            "relative_error": (hits - ref) / ref,
+            "passed": 20 * abs(hits - ref) <= ref,
+        }
+    result["passed"] = all(v["passed"] for v in result.values())
+    return result
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run_dir", type=Path, help="the published Run Result directory")
@@ -280,6 +386,9 @@ def main(argv=None):
     parser.add_argument(
         "--min-parseable-rate", type=float, help="minimum share of canonical answers"
     )
+    parser.add_argument(
+        "--baseline", type=Path, help="Compare to a matching full MMStar reference run"
+    )
     args = parser.parse_args(argv)
     try:
         result = rescore(
@@ -287,6 +396,8 @@ def main(argv=None):
             max_budget_exhausted_rate=args.max_budget_exhausted_rate,
             min_parseable_rate=args.min_parseable_rate,
         )
+        if args.baseline:
+            result["comparison"] = compare_full_reports(result, rescore(args.baseline))
     except (ModelEvalError, AdapterError, OSError, ValueError) as exc:
         print(f"MMStar rescore failed: {exc}", file=sys.stderr)
         return 1
