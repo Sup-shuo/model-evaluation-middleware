@@ -107,7 +107,7 @@ def _check_sample(kind, row, expected, prompt, model, project):
         + base64.b64encode(item["image"]["bytes"]).decode("ascii"),
         "original input mismatch",
     )
-    project(kind, row, (subset, idx))
+    record = project(kind, row, (subset, idx))
     if pred:
         output = row["model_output"]
         require(
@@ -122,7 +122,7 @@ def _check_sample(kind, row, expected, prompt, model, project):
             and score["score"]["prediction"] == answer["content"],
             "reference or reviewed answer mismatch",
         )
-    return answer["content"]
+    return answer["content"], record
 
 
 def _pairs(root, model, samples, prompt, project):
@@ -130,6 +130,7 @@ def _pairs(root, model, samples, prompt, project):
         root.resolve() == root and root.is_dir(), "missing or linked framework output"
     )
     outputs = {}
+    budget_stops = []
     for kind in ("predictions", "reviews"):
         folder = root / kind
         files = sorted(folder.rglob("*.jsonl"))
@@ -162,17 +163,27 @@ def _pairs(root, model, samples, prompt, project):
                 f"unknown, duplicate or misplaced {kind} identity on line {line}",
             )
             try:
-                seen[idx] = _check_sample(
+                seen[idx], record = _check_sample(
                     kind, row, samples[idx], prompt, model, project
                 )
             except EvidenceError as exc:
                 raise EvidenceError(f"{kind} index {idx}: {exc}") from exc
+            if kind == "predictions" and record.reason == "max_tokens":
+                loop = record.budget_loop
+                budget_stops.append(
+                    {
+                        "index": idx,
+                        "repeated_tail": record.repeated_tail,
+                        "periodic_tail_chars": loop._asdict() if loop else None,
+                    }
+                )
     pred, review = outputs["predictions"], outputs["reviews"]
     paired = pred.keys() & review.keys()
     require(
         all(pred[i] == review[i] for i in paired), "prediction/review answer conflict"
     )
     return {
+        "budget_stops": sorted(budget_stops, key=lambda row: row["index"]),
         "paired_count": len(paired),
         "paired_indices": sorted(paired),
         "predictions_only": sorted(pred.keys() - paired),

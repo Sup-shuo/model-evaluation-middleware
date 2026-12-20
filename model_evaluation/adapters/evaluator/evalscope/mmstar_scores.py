@@ -5,6 +5,7 @@ from collections import Counter, defaultdict
 from typing import NamedTuple
 
 from model_evaluation.sdk.evalscope_mmstar import answer_protocol
+from model_evaluation.sdk.repetition import PeriodicTail, periodic_tail
 from model_evaluation.sdk.repetition import repeated_tail as _repeated_tail
 from model_evaluation.sdk.runtime import AdapterError
 
@@ -57,6 +58,15 @@ class _Prediction(NamedTuple):
     issue: str | None
     repeated_tail: bool
     unified_answer: str | None
+    budget_loop: PeriodicTail | None
+
+
+def _budget_loop(content):
+    # _visible validated the blocks. Never join a reasoning block to an answer.
+    if isinstance(content, str):
+        return periodic_tail(content)
+    loops = (periodic_tail(part[part["type"]]) for part in content)
+    return max((p for p in loops if p), key=lambda p: p.length, default=None)
 
 
 class _Review(NamedTuple):
@@ -87,6 +97,8 @@ def _response_audit(records, budget):
     """Summarize response patterns separately from the score and optional gates."""
     answers, targets, rejected = Counter(), Counter(), Counter()
     repeated = repeated_at_limit = stop_at_limit = 0
+    loops = []
+    missed = 0
     for identity, prediction in records["predictions"].items():
         review = records["reviews"][identity]
         targets[review.target] += 1
@@ -100,12 +112,21 @@ def _response_audit(records, budget):
         if prediction.repeated_tail:
             repeated += 1
             repeated_at_limit += prediction.reason == "max_tokens"
+        if prediction.budget_loop:
+            loops.append(prediction.budget_loop)
+            missed += not prediction.repeated_tail
     return {
         "canonical_answer_counts": {letter: answers[letter] for letter in "ABCD"},
         "target_counts": {letter: targets[letter] for letter in "ABCD"},
         "stop_at_limit_count": stop_at_limit,
         "repeated_tail_count": repeated,
         "repeated_tail_at_limit_count": repeated_at_limit,
+        "periodic_tail_at_limit": {
+            "count": len(loops),
+            "outside_repeated_tail_count": missed,
+            "max_period_chars": max((p.period for p in loops), default=0),
+            "periodic_chars": sum(p.length for p in loops),
+        },
         "native_correct_unparseable_count": sum(rejected.values()),
         "native_correct_unparseable_by_extraction": {
             key: rejected[key]
@@ -282,8 +303,12 @@ def projection(task, context_length):
             unified if protocol["version"] == 3 else _answer(text, protocol["mode"])
         )
         issue = None if answer else _parse_issue(text, protocol["mode"], unclosed)
-        repeated = _repeated_tail(choice["message"]["content"])
-        return _Prediction(reason, answer, input_tokens, used, issue, repeated, unified)
+        content = choice["message"]["content"]
+        repeated = _repeated_tail(content)
+        loop = _budget_loop(content) if reason == "max_tokens" else None
+        return _Prediction(
+            reason, answer, input_tokens, used, issue, repeated, unified, loop
+        )
 
     return protocol, project
 

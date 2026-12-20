@@ -83,10 +83,31 @@ class MMStarResumeDiagnosticTests(unittest.TestCase):
     def test_unpaired_is_distinct_from_missing_or_paired(self):
         self.write("predictions", self.pred)
         self.assertEqual(self.check()["predictions_only"], [250])
+        self.assertEqual(self.check()["budget_stops"], [])
         self.assertFalse((self.root / "reviews").exists())
         self.write("reviews", self.review)
         self.assertEqual(self.check()["paired_indices"], [250])
         self.assertEqual(self.check()["unseen_count"], 1)
+
+    def test_budget_loop_evidence_is_available_before_review_without_output_text(self):
+        choice = self.output["choices"][0]
+        choice["stop_reason"] = "max_tokens"
+        choice["message"]["content"] = "private " + "abc" * 200
+        self.output["usage"]["output_tokens"] = 16
+        self.write("predictions", self.pred)
+        report = self.check()
+        self.assertEqual(report["paired_count"], 0)
+        self.assertNotIn("private", json.dumps(report))
+        self.assertEqual(
+            report["budget_stops"],
+            [
+                {
+                    "index": 250,
+                    "repeated_tail": True,
+                    "periodic_tail_chars": {"start": 8, "period": 3, "length": 600},
+                }
+            ],
+        )
 
     def test_position_alone_does_not_identify_an_input(self):
         for record, key, value in [

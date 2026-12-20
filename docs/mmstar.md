@@ -55,6 +55,12 @@ python -B scripts/check_mmstar_resume.py "$run_dir" --plan "$execution_plan" --v
 
 The JSON lists global indices for matched pairs and records found on only one side. Each match checks the subset-local position, dataset identity, prompt, image bytes, reference answer, model output and token budget. The command leaves the archive untouched and never starts a service or writes a cache. It reports `can_resume: false` and exits nonzero because the archived model path and configuration cannot establish the identity of the loaded weights. A diagnostic count cannot serve as a published score.
 
+`budget_stops` includes all validated predictions with a budget stop,
+including those still awaiting a review. Each entry records the sample index,
+the original repetition flag and any long exact suffix in character units.
+For structured messages, the start offset is relative to the block with the
+longest qualifying suffix. No generated text or image is included.
+
 ## Diagnosing differences between runs
 
 EvalScope uses the smaller of the requested `eval_batch_size` (default 8) and the service's `limits.recommended_concurrency` when declared. The evaluator process metadata records the requested size, the recommendation and the effective size. A change in effective batch size can affect reproducibility.
@@ -62,6 +68,18 @@ EvalScope uses the smaller of the requested `eval_batch_size` (default 8) and th
 For the default MMStar CLI, look for `MMSTAR_REQUEST_AUDIT` in the evaluation log. Each profile counts HTTP attempts with the same observed numeric sampling parameters after SDK serialization. Retries count separately. `peak_client_inflight` measures overlapping client calls. Server scheduling and batch composition require separate backend evidence. Check `http_attempts` and `unreadable` before drawing conclusions. A custom evaluator executable may bypass this instrumentation. The audit omits prompts, images, credentials, headers and URLs.
 
 Result metadata and the offline rescore report include `response_audit`. Compare the canonical answer distribution against the targets and inspect repeated suffixes, native-only hits on unparseable responses, and `stop_at_limit_count`. A stop exactly at the limit can be a legitimate EOS. Verify the last generated token and EOS settings before classifying it as truncation. These are diagnostics and leave both scoring rules unchanged.
+
+`periodic_tail_at_limit` inspects only completions stopped by the output budget.
+It counts a completion once if any text or reasoning block ends in at least
+512 Unicode characters spanning three or more exact cycles. The longest
+qualifying suffix per completion contributes to `periodic_chars` and
+`max_period_chars`. The period has no upper bound. The existing
+`repeated_tail_count` checks three copies of an 8–2,048 character suffix
+on every completion. `outside_repeated_tail_count` counts additional hits
+missed by that check. Neither rule detects paraphrased repetition.
+For token-level diagnosis, pass the original token IDs to
+`model_evaluation.sdk.repetition.periodic_tail`. Its zero-based start,
+period and length use the same units as its input.
 
 ## 中文速查
 

@@ -260,10 +260,11 @@ def rescore(path, *, max_budget_exhausted_rate=None, min_parseable_rate=None):
         if key in metadata:
             expected = audit.get(key)
             if key == "response_audit" and isinstance(metadata[key], dict):
-                # Earlier audits did not report normal stops at the token limit.
-                if "stop_at_limit_count" not in metadata[key]:
-                    expected = expected.copy()
-                    del expected["stop_at_limit_count"]
+                # Preserve older reports without weakening checks on recorded fields.
+                expected = expected.copy()
+                for field in ("stop_at_limit_count", "periodic_tail_at_limit"):
+                    if field not in metadata[key]:
+                        del expected[field]
             _require(
                 metadata[key] == expected,
                 f"published {key} disagrees with the evidence",
