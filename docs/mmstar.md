@@ -33,6 +33,20 @@ Both profiles accept a final line such as `ANSWER: A` or `ANSWER: [A]`, or a bar
 
 Run `python scripts/rescore_mmstar.py RUN` to check the original scores and compute a separate unified score from preserved predictions. This cannot change the generation mode or recover truncated outputs. Add `--baseline REFERENCE_RUN` for two matching full version 3 runs. Check `comparison.passed`. Both unified and EvalScope native correct counts must be within 5% of their respective nonzero reference counts.
 
+### Model-recommended sampling
+
+Use [evaluation-recommended.yaml](../examples/mmstar/evaluation-recommended.yaml) for an independent MMStar comparison with EvalScope 1.10.0. The example uses the [Qwen3.5-9B general thinking settings](https://huggingface.co/Qwen/Qwen3.5-9B#best-practices). Check that the model card applies to the selected checkpoint and task. Supply a source link or revision and all six sampling values in the selected model's `recommended_sampling` block, inline or in the model catalog. The controller does not fetch the card or infer settings from a model name.
+
+Set `mmstar_standard: recommended` in the evaluation. Choose an explicit experiment seed (42 in the example). Keep sampling values out of evaluator and system overrides. Each model gets its own settings, with one request in flight. Group models by template switch in separate evaluations. Use `enabled` with `thinking` and 32768 output tokens, or `disabled` with `direct` and 16384. These budgets and the quality checks above remain fixed by the benchmark.
+
+```bash
+./eval-manager plan --system-config examples/mmstar/system.yaml --evaluation-config examples/mmstar/evaluation-recommended.yaml --smoke
+./eval-manager evaluate --system-config examples/mmstar/system.yaml --evaluation-config examples/mmstar/evaluation-recommended.yaml --smoke
+python scripts/rescore_mmstar.py RUN
+```
+
+EvalScope 1.10.0 counts the initial call in `max_retries`. Use 1 for a single attempt. Inspect `requests_match` and `quality_gate.passed` before a full run. The request audit checks the serialized sampling values, seed, output budget and template switch. Full acceptance also checks the model declaration and recorded execution. Compare runs only within the same mode, source and settings. Keep unified results separate.
+
 ### Controlling template thinking
 
 For legacy configurations without `mmstar_standard`, omitting `thinking_mode` or selecting `default` preserves the original request and protocol. The legacy `required` check rejects templates known to force thinking off. Use `enabled` or `disabled` to send an explicit boolean via `chat_template_kwargs.enable_thinking` with the stock EvalScope CLI. A backend requiring thinking conflicts with `disabled`.

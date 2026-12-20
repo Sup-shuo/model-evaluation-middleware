@@ -23,6 +23,7 @@
     "source": {
       "$ref": "#/$defs/source"
     },
+    "recommended_sampling": {"$ref": "#/$defs/recommendedSampling"},
     "capabilities": {"type": "object", "minProperties": 1},
     "architecture": {
       "type": "string",
@@ -88,6 +89,21 @@
     ]
   },
   "$defs": {
+    "recommendedSampling": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "thinking_mode", "temperature", "top_p", "top_k", "min_p", "presence_penalty", "repetition_penalty"],
+      "properties": {
+        "source": {"type": "string", "pattern": "\\S"},
+        "thinking_mode": {"enum": ["enabled", "disabled"]},
+        "temperature": {"type": "number", "exclusiveMinimum": 0, "maximum": 2},
+        "top_p": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
+        "top_k": {"type": "integer", "minimum": -1, "not": {"const": 0}},
+        "min_p": {"type": "number", "minimum": 0, "maximum": 1},
+        "presence_penalty": {"type": "number", "minimum": -2, "maximum": 2},
+        "repetition_penalty": {"type": "number", "exclusiveMinimum": 0, "maximum": 2}
+      }
+    },
     "source": {
       "type": "object",
       "additionalProperties": false,

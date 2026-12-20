@@ -234,6 +234,10 @@ def projection(task, context_length):
     protocol = metadata.get("mmstar_answer_protocol")
     if not isinstance(protocol, dict):
         _invalid("missing bound answer protocol")
+    if protocol.get("mmstar_standard") == "recommended" and not isinstance(
+        protocol.get("generation"), dict
+    ):
+        _invalid("missing recommended generation settings")
     try:
         expected = answer_protocol(
             {
@@ -245,6 +249,14 @@ def projection(task, context_length):
                     else {}
                 ),
                 "thinking_mode": protocol.get("thinking_mode", "default"),
+                **(
+                    {
+                        "sampling_source": protocol.get("sampling_source"),
+                        **protocol.get("generation", {}),
+                    }
+                    if protocol.get("mmstar_standard") == "recommended"
+                    else {}
+                ),
             }
         )
     except AdapterError as exc:
@@ -260,8 +272,13 @@ def projection(task, context_length):
     if type(context_length) is not int or context_length <= budget:
         _invalid("missing or invalid serving context length")
 
-    if protocol.get("mmstar_standard") == "unified" and context_length < budget + 8192:
-        _invalid("context length disagrees with unified MMStar standard")
+    if (
+        protocol.get("mmstar_standard") in ("unified", "recommended")
+        and context_length < budget + 8192
+    ):
+        _invalid(
+            f"context length disagrees with {protocol['mmstar_standard']} MMStar standard"
+        )
 
     def project(kind, row, identity):
         if kind == "reviews":

@@ -4,7 +4,12 @@ import json
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
-from model_evaluation.sdk.evalscope_mmstar import answer_protocol, is_mmstar, max_tokens
+from model_evaluation.sdk.evalscope_mmstar import (
+    answer_protocol,
+    is_mmstar,
+    max_tokens,
+    validate_sampling_mode,
+)
 from model_evaluation.sdk.jsonutil import loads as json_loads
 from model_evaluation.sdk.manifest import load_manifest
 from model_evaluation.sdk.openai_image import require_chat_image
@@ -50,6 +55,13 @@ def _parameters(evaluation: dict) -> dict:
     value = (evaluation or {}).get("parameters") or {}
     if not isinstance(value, dict):
         raise AdapterError("CONFIG_INVALID", "EvalScope parameters must be an object")
+    attempts = value.get("max_retries", 1)
+    if type(attempts) is not int or attempts < 1:
+        raise AdapterError(
+            "CONFIG_INVALID",
+            "EvalScope max_retries includes the initial attempt and must be at least 1",
+        )
+    validate_sampling_mode(value)
     return value
 
 
@@ -161,6 +173,8 @@ def _generation_config(params: dict) -> dict:
 
 def _check_mmstar_protocol(task, params):
     if not is_mmstar(task):
+        if params.get("mmstar_standard") == "recommended":
+            raise AdapterError("CONFIG_INVALID", "Recommended sampling requires MMStar")
         if params.get("thinking_mode") in ("enabled", "disabled"):
             raise AdapterError(
                 "CONFIG_INVALID", "Explicit thinking_mode requires MMStar"
@@ -224,12 +238,12 @@ def plan_evaluate(i, c):
     if mmstar:
         context_length, _ = _mmstar_service_capacity(service, "COMPATIBILITY_ERROR")
         if (
-            mmstar.get("mmstar_standard") == "unified"
+            mmstar.get("mmstar_standard") in ("unified", "recommended")
             and context_length < mmstar["max_tokens"] + 8192
         ):
             raise AdapterError(
                 "COMPATIBILITY_ERROR",
-                "Unified MMStar requires at least 8192 input tokens in addition to the output budget",
+                f"{mmstar['mmstar_standard'].capitalize()} MMStar requires at least 8192 input tokens in addition to the output budget",
             )
         if context_length <= mmstar["max_tokens"]:
             raise AdapterError(
@@ -238,9 +252,17 @@ def plan_evaluate(i, c):
             )
     generation = _generation_config(params)
     thinking = (mmstar or {}).get("thinking_mode")
+    sampling = (mmstar or {}).get("generation")
+    if sampling is not None:
+        # EvalScope 1.10 maps presence/repetition penalties, but only forwards
+        # min_p when supplied via the OpenAI SDK's extra_body.
+        generation.update(
+            {name: value for name, value in sampling.items() if name != "min_p"}
+        )
+        generation["extra_body"] = {"min_p": sampling["min_p"]}
     if thinking:
-        generation["extra_body"] = {
-            "chat_template_kwargs": {"enable_thinking": thinking == "enabled"}
+        generation.setdefault("extra_body", {})["chat_template_kwargs"] = {
+            "enable_thinking": thinking == "enabled"
         }
     execution = evaluation.get("execution") or {}
     sample_limit = execution.get("sample_limit", params.get("limit"))
@@ -277,8 +299,19 @@ def plan_evaluate(i, c):
         command = ["python", str(Path(__file__).with_name("mmstar_cli.py").resolve())]
         if mmstar["mode"] == "thinking":
             command.append("--native-prompt")
+        if sampling is not None:
+            expected = {
+                **sampling,
+                "max_tokens": mmstar["max_tokens"],
+                "enable_thinking": thinking == "enabled",
+            }
+            command.extend(
+                ["--expected-generation", json.dumps(expected, sort_keys=True)]
+            )
     # EvalScope uses eval_batch_size as the worker count for OpenAI requests.
-    requested_batch_size = params.get("eval_batch_size", 8)
+    requested_batch_size = params.get(
+        "eval_batch_size", 1 if sampling is not None else 8
+    )
     limits = service.get("limits") or {}
     if type(requested_batch_size) is not int or requested_batch_size < 1:
         raise AdapterError(
@@ -364,7 +397,8 @@ def plan_evaluate(i, c):
                 key: generation[key]
                 for key in ("temperature", "top_p", "top_k", "max_tokens", "seed")
                 if key in generation
-            },
+            }
+            | (sampling or {}),
         },
     }
     return {"process": process, "raw_result_root": str(output)}

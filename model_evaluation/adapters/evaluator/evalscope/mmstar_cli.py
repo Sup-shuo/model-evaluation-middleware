@@ -38,6 +38,10 @@ if __name__ == "__main__":
     native = sys.argv[1:2] == ["--native-prompt"]
     if native:
         del sys.argv[1]
+    expected_generation = None
+    if sys.argv[1:2] == ["--expected-generation"]:
+        expected_generation = json.loads(sys.argv[2])
+        del sys.argv[1:3]
     adapter, run_cmd = native_runtime(version("evalscope"))
     if sys.argv[1:2] != ["eval"] or sys.argv.count("--datasets") != 1:
         raise SystemExit("MMStar wrapper requires an MMStar eval invocation")
@@ -54,6 +58,6 @@ if __name__ == "__main__":
         .get("chat_template_kwargs", {})
         .get("enable_thinking")
     )
-    with trace_requests(expected):
+    with trace_requests(expected, expected_generation):
         status = run_cmd()
     raise SystemExit(status)

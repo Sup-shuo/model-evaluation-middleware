@@ -68,7 +68,13 @@ def comparison_conditions(
             ),
             **(recorded.get("generation") or {}),
         }
-        for key in ("temperature", "top_p"):
+        for key in (
+            "temperature",
+            "top_p",
+            "min_p",
+            "presence_penalty",
+            "repetition_penalty",
+        ):
             if type(generation.get(key)) in (int, float):
                 generation[key] = float(generation[key])
         alignment.update(
@@ -124,6 +130,16 @@ def comparison_conditions(
         if answer.get("version") == 3:
             alignment["Quality gate passed"] = metadata.get("quality_gate", {}).get(
                 "passed"
+            )
+        if answer.get("mmstar_standard") == "recommended":
+            alignment.update(
+                {
+                    "MMStar standard": "recommended",
+                    "Sampling source": answer.get("sampling_source"),
+                    "Min-p": generation.get("min_p"),
+                    "Presence penalty": generation.get("presence_penalty"),
+                    "Repetition penalty": generation.get("repetition_penalty"),
+                }
             )
         benchmark_metadata = config["benchmark"].get("metadata") or {}
         dataset_revision = benchmark_metadata.get("dataset_snapshot_revision")

@@ -104,6 +104,7 @@
         "name": {"type": "string", "minLength": 1},
         "source_type": {"enum": ["hf", "local", "registry", "other"]},
         "revision": {"type": "string"},
+        "recommended_sampling": {"$ref": "user_model.schema.json#/$defs/recommendedSampling"},
         "capabilities": {"type": "object", "minProperties": 1},
         "architecture": {"type": "string", "minLength": 1},
         "quantization": {"type": "string", "minLength": 1},

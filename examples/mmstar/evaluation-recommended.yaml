@@ -1,0 +1,31 @@
+schema_version: "1.3"
+models:
+  - id: qwen35-9b
+    source: {type: local, ref: Qwen/Qwen3.5-9B}
+    recommended_sampling:
+      source: "https://huggingface.co/Qwen/Qwen3.5-9B#best-practices"
+      thinking_mode: enabled
+      temperature: 1.0
+      top_p: 0.95
+      top_k: 20
+      min_p: 0.0
+      presence_penalty: 1.5
+      repetition_penalty: 1.0
+benchmarks: [mmstar]
+backend:
+  profile: vllm
+  parameters: {max_model_len: 40960}
+evaluator:
+  profile: evalscope
+  parameters:
+    dataset_hub: modelscope
+    expected_version: "1.10.0"
+    metric_maps: {mmstar: {mean_acc: accuracy}}
+    mmstar_standard: recommended
+    mmstar_answer_protocol: thinking
+    thinking_mode: enabled
+    max_tokens: 32768
+    max_retries: 1
+    seed: 42
+offline: false
+execution: {mode: serial, continue_on_error: false}

@@ -3,11 +3,20 @@ from __future__ import annotations
 import hashlib
 import json
 
-from model_evaluation.sdk.evalscope_mmstar import answer_protocol, is_mmstar
+from model_evaluation.sdk.evalscope_mmstar import (
+    answer_protocol,
+    is_mmstar,
+    validate_sampling_mode,
+)
 from model_evaluation.sdk.runtime import AdapterError
 
 
 def requirements(i, c):
+    evaluation = i.get("evaluation") or {}
+    params = evaluation.get("parameters") or {}
+    validate_sampling_mode(params)
+    if params.get("mmstar_standard") == "recommended":
+        _basis(i["benchmark"], {}, evaluation)
     return {"schema_version": "1.0", "requirements": []}
 
 
@@ -94,6 +103,10 @@ def _basis(benchmark: dict, dataset: dict, evaluation: dict) -> dict:
         "metric_contract": _metric_contract(benchmark, evaluation),
         "dataset_args": dataset_args,
     }
+    params = evaluation.get("parameters") or {}
+    validate_sampling_mode(params)
+    if params.get("mmstar_standard") == "recommended" and not is_mmstar(basis):
+        raise AdapterError("CONFIG_INVALID", "Recommended sampling requires MMStar")
     if is_mmstar(basis):
         if task_id != "mm_star" or not isinstance(
             protocol.get("evalscope_result_validation"), dict

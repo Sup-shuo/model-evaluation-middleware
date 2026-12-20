@@ -13,6 +13,7 @@ _FIELDS = (
     "temperature",
     "top_p",
     "top_k",
+    "min_p",
     "max_tokens",
     "max_completion_tokens",
     "frequency_penalty",
@@ -22,7 +23,9 @@ _FIELDS = (
 
 
 class RequestAudit:
-    def __init__(self, expected_thinking=None):
+    def __init__(self, expected_thinking=None, expected_generation=None):
+        self.expected_generation = expected_generation
+        self.mismatches = 0
         self.expected_thinking = expected_thinking
         self.lock = Lock()
         self.active = self.peak = self.unreadable = 0
@@ -52,7 +55,12 @@ class RequestAudit:
         except (ValueError, AttributeError, TypeError, RuntimeError, OverflowError):
             # Observation must not consume a streaming body or break the request.
             profile = None
+        mismatch = self.expected_generation is not None and (
+            profile is None or dict(profile) != self.expected_generation
+        )
         with self.lock:
+            if mismatch:
+                self.mismatches += 1
             if profile is None:
                 self.unreadable += 1
             else:
@@ -60,6 +68,10 @@ class RequestAudit:
             self.active += 1
             self.peak = max(self.peak, self.active)
         try:
+            if mismatch:
+                raise RuntimeError(
+                    "MMStar serialized request disagrees with recommended generation settings"
+                )
             if self.expected_thinking is not None and (
                 profile is None
                 or dict(profile).get("enable_thinking") is not self.expected_thinking
@@ -86,12 +98,12 @@ class RequestAudit:
 
 
 @contextmanager
-def trace_requests(expected_thinking=None):
+def trace_requests(expected_thinking=None, expected_generation=None):
     # EvalScope 1.10 uses the OpenAI SDK's sync and async default HTTP clients.
     # Intercept after extra_body merging, with the SDK's own retries and timeouts.
     from openai import DefaultAsyncHttpxClient, DefaultHttpxClient
 
-    audit = RequestAudit(expected_thinking)
+    audit = RequestAudit(expected_thinking, expected_generation)
     send = DefaultHttpxClient.send
     async_send = DefaultAsyncHttpxClient.send
 
@@ -109,6 +121,12 @@ def trace_requests(expected_thinking=None):
             patch.object(DefaultAsyncHttpxClient, "send", traced_async),
         ):
             yield
+            if expected_generation is not None and (
+                not audit.profiles or audit.mismatches
+            ):
+                raise RuntimeError(
+                    "Expected matching MMStar requests for recommended sampling"
+                )
             if expected_thinking is not None and not audit.profiles:
                 raise RuntimeError(
                     "No MMStar requests observed for explicit thinking_mode"

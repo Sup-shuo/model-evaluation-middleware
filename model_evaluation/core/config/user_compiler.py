@@ -13,6 +13,7 @@ from model_evaluation.core.config.matrix_compiler import compile_matrix_spec
 from model_evaluation.core.config.merge import deep_merge as _deep_merge
 from model_evaluation.core.config.model_catalog import resolve_model_entries
 from model_evaluation.core.config.model_compiler import compile_models
+from model_evaluation.core.config.recommended_sampling import register_evaluations
 from model_evaluation.core.config.user_common import (
     _backend_mode,
     _environment,
@@ -326,7 +327,6 @@ def compile_user_config(
         specs=specs,
         smoke=smoke,
     )
-    specs.register("evaluation", evaluation_spec)
 
     compiled_models = compile_models(
         app=app,
@@ -346,6 +346,16 @@ def compile_user_config(
             system=system,
             label=label,
         ),
+    )
+
+    paired = register_evaluations(
+        app,
+        specs,
+        evaluation_spec,
+        system_parameters=evaluator.get("parameters") or {},
+        requested=evaluator_run_parameters,
+        benchmarks=evaluation["benchmarks"],
+        models=dict(zip(compiled_models.ids, model_entries, strict=True)),
     )
 
     benchmark_ids = [str(x) for x in evaluation["benchmarks"]]
@@ -389,6 +399,15 @@ def compile_user_config(
         slug=_slug,
         smoke=smoke,
     )
+    if paired:
+        matrix["evaluations"] = list(dict.fromkeys(paired.values()))
+        if len(matrix["evaluations"]) > 1:
+            matrix["exclude"] = [
+                {"model": model_id, "evaluation": profile_id}
+                for model_id, selected in paired.items()
+                for profile_id in matrix["evaluations"]
+                if selected != profile_id
+            ]
     app.matrix_schemas.validate("matrix_spec", matrix)
 
     selected_profiles = {
@@ -407,6 +426,7 @@ def compile_user_config(
             "platform_id": platform_id,
             "deployment_id": deployment_id,
             "evaluation_id": evaluation_id,
+            **({"evaluation_ids_by_model": paired} if paired else {}),
             "model_ids": compiled_models.names,
             "model_catalog": {
                 "enabled": model_catalog_enabled,

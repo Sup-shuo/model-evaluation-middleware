@@ -16,7 +16,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from model_evaluation.adapters.binding.evalscope.impl import _basis
 from model_evaluation.adapters.evaluator.evalscope.archived_mmstar import (
     full_subset_counts,
+    matching_requests,
     published_evidence,
+    verify_recommended_settings,
 )
 from model_evaluation.adapters.evaluator.evalscope.completeness import (
     validate_completeness,
@@ -159,30 +161,6 @@ def _generation_statistics(predictions, budget):
     }
 
 
-def _matching_requests(root, count, protocol, generation):
-    path = root / "logs" / "evaluation.log"
-    if path.parent.is_symlink() or path.is_symlink() or not path.is_file():
-        return False
-    marker = "MMSTAR_REQUEST_AUDIT "
-    with path.open(encoding="utf-8", errors="replace") as stream:
-        reports = [
-            json.JSONDecoder().raw_decode(line.split(marker, 1)[1].strip())[0]
-            for line in stream
-            if marker in line
-        ]
-    expected = {**generation, "max_tokens": protocol["max_tokens"]}
-    if "thinking_mode" in protocol:
-        expected["enable_thinking"] = protocol["thinking_mode"] == "enabled"
-    return reports == [
-        {
-            "http_attempts": count,
-            "unreadable": 0,
-            "peak_client_inflight": 1,
-            "profiles": [{"parameters": expected, "attempts": count}],
-        }
-    ]
-
-
 def rescore(path, *, max_budget_exhausted_rate=None, min_parseable_rate=None):
     run = load_run(path)
     _require(
@@ -301,7 +279,8 @@ def rescore(path, *, max_budget_exhausted_rate=None, min_parseable_rate=None):
         - datetime.fromisoformat(terminal["started_at"])
     ).total_seconds()
     params = config["evaluator"].get("parameters", {})
-    generation = {
+    verify_recommended_settings(config, metadata, protocol)
+    generation = protocol.get("generation") or {
         k: params.get(k, v)
         for k, v in {"seed": 42, "temperature": 0.0, "top_p": 1.0, "top_k": 1}.items()
     }
@@ -321,7 +300,7 @@ def rescore(path, *, max_budget_exhausted_rate=None, min_parseable_rate=None):
         "configured_quality_passed": configured_quality,
         "run_elapsed_seconds": elapsed,
         "requests_match": (
-            _matching_requests(run.root, count, protocol, generation)
+            matching_requests(run.root, count, protocol, generation)
             if protocol["version"] == 3
             else None
         ),
