@@ -60,6 +60,17 @@
     },
     "management_mode": {"enum": ["managed", "attached", "external"]},
     "binding_adapter": {"$ref": "common.schema.json#/$defs/id"},
+    "task_match": {
+      "type": "object", "additionalProperties": false,
+      "required": ["task", "status", "checks", "source", "recommendations"],
+      "properties": {
+        "task": {"type": "string"},
+        "status": {"enum": ["supported", "unsupported", "unknown"]},
+        "checks": {"type": "object", "additionalProperties": {"enum": ["supported", "unsupported", "unknown"]}},
+        "source": {"enum": ["declared", "reviewed", "probed", "missing"]},
+        "recommendations": {"type": "array", "items": {"type": "string"}}
+      }
+    },
     "deferred_checks": {
       "type": "array",
       "uniqueItems": true,

@@ -3,6 +3,11 @@ id: mmstar
 dataset:
   provider: virtual
   revision: evalscope-MMStar-val
+task_requirements:
+  task: multiple_choice_vqa
+  evaluators: [evalscope]
+  modalities: [image, text]
+  output_type: choice
 protocol:
   task: mm_star
   split: val

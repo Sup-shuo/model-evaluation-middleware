@@ -32,6 +32,20 @@
       "type": "object",
       "additionalProperties": true
     },
+    "protocol": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "version", "purpose"],
+      "properties": {
+        "id": {"$ref": "common.schema.json#/$defs/id"},
+        "version": {"type": "integer", "minimum": 1},
+        "purpose": {"enum": ["formal", "diagnostic"]},
+        "parent_run": {"$ref": "common.schema.json#/$defs/id"},
+        "variation": {"type": "string", "pattern": "[^ ]"}
+      },
+      "if": {"properties": {"purpose": {"const": "diagnostic"}}},
+      "then": {"required": ["parent_run", "variation"]},
+      "else": {"not": {"anyOf": [{"required": ["parent_run"]}, {"required": ["variation"]}]}}
+    },
     "execution": {
       "type": "object",
       "additionalProperties": false,

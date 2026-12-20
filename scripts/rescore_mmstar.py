@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from model_evaluation.adapters.binding.evalscope.impl import _basis
 from model_evaluation.adapters.evaluator.evalscope.archived_mmstar import (
+    full_subset_counts,
     published_evidence,
 )
 from model_evaluation.adapters.evaluator.evalscope.completeness import (
@@ -28,6 +29,7 @@ from model_evaluation.adapters.evaluator.evalscope.mmstar_cli import VERSION
 from model_evaluation.adapters.evaluator.evalscope.mmstar_scores import (
     audit_metadata,
     projection,
+    quality_gate,
     reconcile,
 )
 from model_evaluation.core.errors import ModelEvalError, ResultProductError
@@ -35,6 +37,10 @@ from model_evaluation.core.run_mode import execution_scope
 from model_evaluation.results import load_run
 from model_evaluation.sdk.jsonutil import loads
 from model_evaluation.sdk.runtime import AdapterError
+from model_evaluation.summary_conditions import (
+    comparison_blockers,
+    comparison_conditions,
+)
 
 
 def _require(condition, message):
@@ -155,7 +161,7 @@ def _generation_statistics(predictions, budget):
 
 def _matching_requests(root, count, protocol, generation):
     path = root / "logs" / "evaluation.log"
-    if not path.is_file():
+    if path.parent.is_symlink() or path.is_symlink() or not path.is_file():
         return False
     marker = "MMSTAR_REQUEST_AUDIT "
     with path.open(encoding="utf-8", errors="replace") as stream:
@@ -244,6 +250,12 @@ def rescore(path, *, max_budget_exhausted_rate=None, min_parseable_rate=None):
     parameters = dict(config["evaluator"].get("parameters") or {})
     audit = audit_metadata(records, stats, parameters)
     metadata = result["metadata"]
+    if "quality_gate" in audit:
+        _require(
+            isinstance(metadata.get("quality_gate"), dict)
+            and type(metadata["quality_gate"].get("passed")) is bool,
+            "missing or invalid published MMStar quality_gate",
+        )
     for key in ("parse_audit", "response_audit", "quality_gate"):
         if key in metadata:
             expected = audit.get(key)
@@ -256,12 +268,20 @@ def rescore(path, *, max_budget_exhausted_rate=None, min_parseable_rate=None):
                 metadata[key] == expected,
                 f"published {key} disagrees with the evidence",
             )
-    if max_budget_exhausted_rate is not None or min_parseable_rate is not None:
-        if max_budget_exhausted_rate is not None:
-            parameters["max_budget_exhausted_rate"] = max_budget_exhausted_rate
-        if min_parseable_rate is not None:
-            parameters["min_parseable_rate"] = min_parseable_rate
-        audit = audit_metadata(records, stats, parameters)
+    # A reporting override may tighten acceptance but cannot undo an archived failure.
+    configured_quality = audit.get("quality_gate", {}).get("passed")
+    overrides = {
+        name: value
+        for name, value in (
+            ("max_budget_exhausted_rate", max_budget_exhausted_rate),
+            ("min_parseable_rate", min_parseable_rate),
+        )
+        if value is not None
+    }
+    if overrides:
+        audit["quality_gate"] = quality_gate(
+            stats, parameters, reporting_overrides=overrides
+        )
 
     unified = {
         i: p._replace(answer=p.unified_answer)
@@ -297,11 +317,23 @@ def rescore(path, *, max_budget_exhausted_rate=None, min_parseable_rate=None):
         "sample_count": stats["total"],
         "prediction_review_identities_match": True,
         "published_scores_match": True,
+        "configured_quality_passed": configured_quality,
         "run_elapsed_seconds": elapsed,
         "requests_match": (
             _matching_requests(run.root, count, protocol, generation)
             if protocol["version"] == 3
             else None
+        ),
+        "conditions": comparison_conditions(
+            config,
+            runtime["runtime_versions"],
+            metadata,
+            result["framework"],
+            config["backend"]["backend"]["adapter"],
+            result["benchmark"],
+            is_derived=bool(
+                origin or (model.get("metadata") or {}).get("transformation")
+            ),
         ),
         "comparison_key": {
             "release": release or model.get("source", {}).get("ref"),
@@ -341,6 +373,25 @@ def rescore(path, *, max_budget_exhausted_rate=None, min_parseable_rate=None):
     }
 
 
+def _full_hits(subsets):
+    counts = full_subset_counts()
+    _require(
+        isinstance(subsets, dict) and subsets.keys() == counts.keys(),
+        "expected all official MMStar subsets",
+    )
+    hits = 0
+    for name, count in counts.items():
+        value = subsets[name]
+        _require(
+            type(value) in (int, float)
+            and 0 <= value <= 1
+            and round(value * count) / count == value,
+            f"invalid MMStar subset accuracy for {name}",
+        )
+        hits += round(value * count)
+    return hits
+
+
 def compare_full_reports(current, baseline):
     key = current["comparison_key"]
     _require(
@@ -354,16 +405,14 @@ def compare_full_reports(current, baseline):
         _require(
             report["run_mode"] == "full"
             and report["sample_count"] == 1500
-            and report["requests_match"]
-            and report["unified_rescore"]["quality_passed"],
+            and report.get("sample_limit") is None
+            and report["requests_match"] is True
+            and report["unified_rescore"]["quality_passed"] is True,
             "comparison requires two quality-checked full MMStar runs with matching request audits",
         )
     result = {}
     for metric in ("unified_rescore", "evalscope_native"):
-        hits, ref = (
-            sum(round(value * 250) for value in r[metric]["subsets"].values())
-            for r in (current, baseline)
-        )
+        hits, ref = (_full_hits(r[metric]["subsets"]) for r in (current, baseline))
         _require(ref > 0, "relative error is undefined for a zero baseline")
         result[metric] = {
             "hits": hits,
@@ -371,7 +420,23 @@ def compare_full_reports(current, baseline):
             "relative_error": (hits - ref) / ref,
             "passed": 20 * abs(hits - ref) <= ref,
         }
-    result["passed"] = all(v["passed"] for v in result.values())
+    within = all(v["passed"] for v in result.values())
+    blockers = comparison_blockers(
+        current.get("conditions"), baseline.get("conditions")
+    )
+    quality = all(
+        report.get("configured_quality_passed") is True
+        and isinstance(report.get("quality_gate"), dict)
+        and report["quality_gate"].get("passed") is True
+        for report in (current, baseline)
+    )
+    result.update(
+        quality_passed=quality,
+        comparable=not blockers,
+        comparison_blockers=blockers,
+        within_tolerance=within,
+        passed=quality and not blockers and within,
+    )
     return result
 
 
@@ -391,13 +456,15 @@ def main(argv=None):
     )
     args = parser.parse_args(argv)
     try:
-        result = rescore(
-            args.run_dir,
-            max_budget_exhausted_rate=args.max_budget_exhausted_rate,
-            min_parseable_rate=args.min_parseable_rate,
-        )
+        limits = {
+            "max_budget_exhausted_rate": args.max_budget_exhausted_rate,
+            "min_parseable_rate": args.min_parseable_rate,
+        }
+        result = rescore(args.run_dir, **limits)
         if args.baseline:
-            result["comparison"] = compare_full_reports(result, rescore(args.baseline))
+            result["comparison"] = compare_full_reports(
+                result, rescore(args.baseline, **limits)
+            )
     except (ModelEvalError, AdapterError, OSError, ValueError) as exc:
         print(f"MMStar rescore failed: {exc}", file=sys.stderr)
         return 1

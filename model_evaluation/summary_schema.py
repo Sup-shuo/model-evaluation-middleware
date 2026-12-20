@@ -42,7 +42,11 @@ CANDIDATE_FIELDS = set(TEXT_FIELDS) | {
 
 
 def formal_reason(config, run_id):
-    if config.get("run_mode") in {"smoke", "limited"}:
+    evaluator = config.get("evaluator")
+    protocol = evaluator.get("protocol") if isinstance(evaluator, dict) else None
+    if isinstance(protocol, dict) and protocol.get("purpose") == "diagnostic":
+        return "diagnostic run"
+    if config.get("run_mode") in {"smoke", "limited", "diagnostic"}:
         return config["run_mode"] + " run"
     if re.search(r"(^|[-_])smoke($|[-_])", run_id, flags=re.I):
         return "smoke run"
@@ -146,6 +150,18 @@ def validate_candidate(row, *, allow_legacy_mmstar=False):
             )
         ):
             raise ValueError("invalid comparison conditions")
+        alignment = conditions["alignment"]
+        if (
+            row["benchmark"].lower() == "mmstar"
+            and alignment.get("Answer scoring version") == 3
+            and alignment.get("Quality gate passed") is not True
+        ):
+            raise ValueError(
+                "MMStar v3 requires a passed quality gate from the original archive"
+            )
+        evaluation = alignment.get("Evaluation protocol")
+        if isinstance(evaluation, dict) and evaluation.get("purpose") == "diagnostic":
+            raise ValueError("diagnostic runs cannot be formal candidates")
     if not isinstance(row["transformation"], dict):
         raise ValueError("transformation must be an object")
     if type(row["is_derived"]) is not bool:

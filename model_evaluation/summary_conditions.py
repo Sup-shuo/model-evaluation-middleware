@@ -53,6 +53,13 @@ def comparison_conditions(
         "Evaluator adapter version": evaluator_version.get("adapter_version"),
         "Task protocol identity": metadata.get("protocol_fingerprint"),
     }
+    if "protocol" in evaluator:
+        alignment["Evaluation protocol"] = evaluator["protocol"]
+    if framework == "coco_caption":
+        alignment["Evaluator version"] = metadata.get("scorer_version")
+        alignment["Declared dataset snapshot revision"] = (
+            config["benchmark"].get("metadata", {}).get("dataset_snapshot_revision")
+        )
     if framework == "evalscope":
         effective = recorded.get("evaluator") or {}
         generation = {
@@ -114,6 +121,10 @@ def comparison_conditions(
     mmstar = metadata.get("mmstar_answer_protocol") or {}
     if benchmark == "mmstar" and framework == "evalscope":
         answer = mmstar.get("protocol") or {}
+        if answer.get("version") == 3:
+            alignment["Quality gate passed"] = metadata.get("quality_gate", {}).get(
+                "passed"
+            )
         benchmark_metadata = config["benchmark"].get("metadata") or {}
         dataset_revision = benchmark_metadata.get("dataset_snapshot_revision")
         if not isinstance(dataset_revision, str) or not re.fullmatch(
@@ -281,3 +292,29 @@ def comparison_conditions(
         "artifact": artifact,
         "unknown": unknown,
     }
+
+
+def comparison_blockers(current, baseline):
+    """Require equivalent experiment and artifact records, allowing different platforms."""
+    reasons = []
+    for side, record in (("current", current), ("baseline", baseline)):
+        if not isinstance(record, dict) or record.get("version") != COMPARISON_VERSION:
+            reasons.append(f"{side}: missing current comparison evidence")
+            continue
+        for field in ("alignment", "artifact", "platform"):
+            if not isinstance(record.get(field), dict) or not record[field]:
+                reasons.append(f"{side}: missing {field}")
+        alignment = record.get("alignment")
+        if isinstance(alignment, dict):
+            evaluation = alignment.get("Evaluation protocol")
+            if isinstance(evaluation, dict) and evaluation.get("purpose") != "formal":
+                reasons.append(f"{side}: non-formal evaluation protocol")
+        if not isinstance(record.get("unknown"), list):
+            reasons.append(f"{side}: missing evidence status")
+        else:
+            reasons.extend(f"{side}: {gap}" for gap in record["unknown"])
+    if isinstance(current, dict) and isinstance(baseline, dict):
+        for field in ("alignment", "artifact"):
+            if current.get(field) != baseline.get(field):
+                reasons.append(f"{field} differs")
+    return reasons

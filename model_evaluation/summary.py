@@ -79,6 +79,12 @@ def candidate_from_run(run_dir, results_root, *, project_root=None, model_catalo
         reason = formal_reason(record, report["run_id"])
         if reason:
             raise ValueError(reason)
+    recorded = result.get("metadata") or {}
+    gate = recorded.get("quality_gate")
+    if "quality_gate" in recorded and (
+        not isinstance(gate, dict) or gate.get("passed") is not True
+    ):
+        raise ValueError("run failed its configured quality gate")
     benchmark_id = report["benchmark"].lower()
     coverage = None
     if benchmark_id == "bbh":

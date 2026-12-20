@@ -24,7 +24,7 @@
       "type": "object",
       "additionalProperties": true,
       "properties": {
-        "run_mode": {"enum": ["full", "smoke", "limited"]},
+        "run_mode": {"enum": ["full", "smoke", "limited", "diagnostic"]},
         "sample_limit": {"type": ["number", "null"], "exclusiveMinimum": 0}
       }
     },

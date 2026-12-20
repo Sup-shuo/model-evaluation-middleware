@@ -129,6 +129,8 @@ def compile_evaluation(
         params = _deep_merge(params, evaluator_parameters)
     if params:
         out["parameters"] = params
+    if "protocol" in evaluation:
+        out["protocol"] = copy.deepcopy(evaluation["protocol"])
     if smoke:
         out["execution"] = {"mode": "smoke", "sample_limit": 1}
     return out

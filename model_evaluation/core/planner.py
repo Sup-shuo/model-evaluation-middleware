@@ -26,6 +26,7 @@ from model_evaluation.core.parallel_execution import BACKEND_CACHE_SOURCE
 from model_evaluation.core.provenance import assess_model_provenance
 from model_evaluation.core.registry.adapter_registry import AdapterRegistry
 from model_evaluation.core.schema.validator import SchemaStore
+from model_evaluation.core.task_matching import task_match, task_problem
 
 
 class Planner:
@@ -197,6 +198,14 @@ class Planner:
         reasons = []
         optional = []
         diagnostics = []
+        match = task_match(bundle)
+        if match:
+            resolved["task_match"] = match
+            problem = task_problem(bundle, match)
+            if problem:
+                diagnostics.append(problem)
+                if not problem["optional"]:
+                    reasons.append(problem["message"])
         workspace = {"kind": "workspace", "id": "run-workspace", "exclusive": True}
         backend_cache = (deployment.get("parameters") or {}).get("cache_root")
         if mode == "managed" and backend_cache:

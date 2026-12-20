@@ -5,11 +5,12 @@ from functools import lru_cache
 from model_evaluation import package_root
 from model_evaluation.core.config.documents import load_yaml_document
 from model_evaluation.core.errors import ResultProductError
+from model_evaluation.sdk.evalscope_mmstar import answer_protocol
 from model_evaluation.sdk.jsonutil import loads
 
 from .completeness import validate_completeness
 from .impl import _report_rows, _row_id
-from .mmstar_scores import is_native_mmstar_row
+from .mmstar_scores import is_native_mmstar_row, projection, quality_gate, reconcile
 from .predictions import sample_rows
 
 
@@ -102,11 +103,53 @@ def validate_full_run(run):
             raise ResultProductError(
                 f"MMStar published task requires {count} effective samples: {identity}"
             )
-    validate_completeness(
+    task = {"metadata": {"evalscope_result_validation": policy}}
+    params = run.runtime()["run_config"]["evaluator"].get("parameters", {})
+    result = run.result()
+    metadata = result.get("metadata") or {}
+    recorded = metadata.get("mmstar_answer_protocol") or {}
+    protocol = recorded.get("protocol") or {}
+    project = None
+    if protocol.get("version") == 3 or "mmstar_standard" in params:
+        if protocol != answer_protocol(params) or protocol.get("version") != 3:
+            raise ResultProductError(
+                "MMStar protocol differs from the configured standard"
+            )
+        task["metadata"]["mmstar_answer_protocol"] = protocol
+        task["metrics"] = {
+            "namespace": "canonical",
+            "mapping": {"mean_acc": "accuracy"},
+        }
+        context = recorded.get("service_context_length")
+        _, project = projection(task, context)
+    records = validate_completeness(
         run.root,
-        {"metadata": {"evalscope_result_validation": policy}},
+        task,
         rows,
         details,
+        project,
         sample_files=files,
     )
+    if project:
+        accuracy, _, stats = reconcile(
+            protocol,
+            records,
+            rows,
+            details,
+            (context, recorded.get("service_context_length_evidence")),
+        )
+        gate = quality_gate(stats, params)
+        if not gate["passed"] or gate != metadata.get("quality_gate"):
+            raise ResultProductError(
+                "MMStar quality gate is missing, failed or inconsistent with sample evidence"
+            )
+        if result["metrics"]["accuracy"]["value"] != accuracy:
+            raise ResultProductError(
+                "MMStar accuracy differs from paired sample evidence"
+            )
+    elif {
+        "max_budget_exhausted_rate",
+        "min_parseable_rate",
+    } & params.keys() and "quality_gate" not in metadata:
+        raise ResultProductError("missing configured MMStar quality gate")
     return {"subset_counts": counts, "prediction_review_identities_match": True}

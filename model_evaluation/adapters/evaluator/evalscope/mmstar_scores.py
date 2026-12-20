@@ -5,6 +5,7 @@ from collections import Counter, defaultdict
 from typing import NamedTuple
 
 from model_evaluation.sdk.evalscope_mmstar import answer_protocol
+from model_evaluation.sdk.repetition import repeated_tail as _repeated_tail
 from model_evaluation.sdk.runtime import AdapterError
 
 
@@ -56,23 +57,6 @@ class _Prediction(NamedTuple):
     issue: str | None
     repeated_tail: bool
     unified_answer: str | None
-
-
-def _repeated_tail(content):
-    """Report three consecutive copies of an 8–2048 character suffix.
-
-    Use the raw completion so an unfinished <think> is still diagnosable.
-    Check each structured content block separately. This does not gate scores.
-    """
-    if isinstance(content, list):
-        # _visible already validated the text and reasoning blocks.
-        return any(_repeated_tail(part[part["type"]]) for part in content)
-    for width in range(8, min(2048, len(content) // 3) + 1):
-        if content[-1] != content[-width - 1]:
-            continue
-        if content.endswith(content[-width:] * 3):
-            return True
-    return False
 
 
 class _Review(NamedTuple):
@@ -184,12 +168,22 @@ def audit_metadata(records, stats, parameters):
         "parse_audit": audit,
         "response_audit": _response_audit(records, stats["protocol"]["max_tokens"]),
     }
+    gate = quality_gate(stats, parameters)
+    if gate:
+        metadata["quality_gate"] = gate
+    return metadata
+
+
+def quality_gate(stats, parameters, *, reporting_overrides=None):
+    """Rebuild the bound checks from counts, keeping optional reporting separate."""
     if stats["protocol"]["version"] == 3:
         parameters = {"max_budget_exhausted_rate": 0.01, "min_parseable_rate": 0.95}
+    if reporting_overrides:
+        parameters = {**parameters, **reporting_overrides}
     checks = {}
     for key, metric in (
-        ("max_budget_exhausted_rate", "budget_exhausted_rate"),
-        ("min_parseable_rate", "parseable_rate"),
+        ("max_budget_exhausted_rate", "max_tokens"),
+        ("min_parseable_rate", "answered"),
     ):
         if key not in parameters:
             continue
@@ -198,7 +192,7 @@ def audit_metadata(records, stats, parameters):
             raise AdapterError(
                 "CONFIG_INVALID", f"{key} must be a number between 0 and 1"
             )
-        observed = audit[metric]
+        observed = stats[metric] / stats["total"]
         checks[key] = {
             "threshold": limit,
             "observed": observed,
@@ -207,11 +201,11 @@ def audit_metadata(records, stats, parameters):
             else observed >= limit,
         }
     if checks:
-        metadata["quality_gate"] = {
+        return {
             "passed": all(check["passed"] for check in checks.values()),
             "checks": checks,
         }
-    return metadata
+    return None
 
 
 def projection(task, context_length):

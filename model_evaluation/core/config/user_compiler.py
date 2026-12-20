@@ -351,7 +351,21 @@ def compile_user_config(
     benchmark_ids = [str(x) for x in evaluation["benchmarks"]]
     for benchmark_id in benchmark_ids:
         benchmark = specs.resolve("benchmark", benchmark_id)
-        dataset = benchmark.get("dataset") or {}
+        dataset = benchmark["dataset"]
+        location = system.get("datasets", {}).get(benchmark_id, {})
+        if "root" in location or "root" in dataset.get("parameters", {}):
+            params = dataset.setdefault("parameters", {})
+            params["root"] = _project_path(
+                location.get("root", params.get("root")),
+                f"datasets.{benchmark_id}.root",
+                app.project_root,
+            )
+        if "snapshot_revision" in location:
+            benchmark.setdefault("metadata", {})["dataset_snapshot_revision"] = (
+                location["snapshot_revision"]
+            )
+        if location or "root" in dataset.get("parameters", {}):
+            specs.register("benchmark", benchmark)
         _validate_adapter_user_parameters(
             app,
             "dataset",
@@ -399,7 +413,11 @@ def compile_user_config(
                 "root": str(model_catalog_root),
             },
             "selected_profiles": selected_profiles,
-            "run_mode": "smoke" if smoke else "standard",
+            "run_mode": "diagnostic"
+            if evaluation_spec.get("protocol", {}).get("purpose") == "diagnostic"
+            else "smoke"
+            if smoke
+            else "standard",
         },
         specs=specs,
     )

@@ -181,6 +181,8 @@ def compile_models(
                 if isinstance(tokenizer, str)
                 else copy.deepcopy(tokenizer)
             )
+        if "capabilities" in row:
+            model["capabilities"] = copy.deepcopy(row["capabilities"])
         specs.register("model", model)
         ids.append(model_id)
         names[model_id] = label

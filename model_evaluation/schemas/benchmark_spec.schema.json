@@ -36,6 +36,15 @@
         }
       }
     },
+    "task_requirements": {
+      "type": "object", "additionalProperties": false, "required": ["task"],
+      "properties": {
+        "task": {"type": "string", "pattern": "^[a-z][a-z0-9_.-]*$"},
+        "modalities": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "evaluators": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "common.schema.json#/$defs/id"}},
+        "output_type": {"type": "string", "minLength": 1}
+      }
+    },
     "protocol": {
       "type": "object",
       "additionalProperties": true

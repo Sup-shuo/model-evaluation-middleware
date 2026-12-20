@@ -4,6 +4,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from model_evaluation.adapters.binding.evalscope.impl import build_task
 from model_evaluation.adapters.evaluator.evalscope.impl import normalize
@@ -25,10 +26,21 @@ def _write(path, value):
 
 class MMStarRescoreTests(unittest.TestCase):
     def test_dual_relative_error_boundary(self):
-        from scripts.rescore_mmstar import ResultProductError, compare_full_reports
+        from scripts.rescore_mmstar import (
+            ResultProductError,
+            compare_full_reports,
+            full_subset_counts,
+        )
 
         def report(score):
             return {
+                "conditions": {
+                    "version": 3,
+                    "alignment": {"task": "mmstar"},
+                    "platform": {"hardware": "test"},
+                    "artifact": {"revision": "pinned"},
+                    "unknown": [],
+                },
                 "comparison_key": {
                     "release": "model",
                     "dataset_revision": "rev",
@@ -37,15 +49,54 @@ class MMStarRescoreTests(unittest.TestCase):
                 "run_mode": "full",
                 "sample_count": 1500,
                 "requests_match": True,
+                "configured_quality_passed": True,
+                "quality_gate": {"passed": True},
                 "unified_rescore": {
                     "quality_passed": True,
-                    "subsets": dict.fromkeys(range(6), 0.4),
+                    "subsets": dict.fromkeys(full_subset_counts(), 0.4),
                 },
-                "evalscope_native": {"subsets": dict.fromkeys(range(6), score)},
+                "evalscope_native": {
+                    "subsets": dict.fromkeys(full_subset_counts(), score)
+                },
             }
 
         self.assertTrue(compare_full_reports(report(0.42), report(0.4))["passed"])
         self.assertFalse(compare_full_reports(report(0.424), report(0.4))["passed"])
+        for change in (
+            {"unknown": ["weights"]},
+            {"artifact": {"revision": "other"}},
+            {"alignment": {"task": "other"}},
+        ):
+            candidate = report(0.4)
+            candidate["conditions"].update(change)
+            decision = compare_full_reports(candidate, report(0.4))
+            self.assertTrue(decision["within_tolerance"])
+            self.assertFalse(decision["comparable"])
+            self.assertFalse(decision["passed"])
+        legacy = report(0.4)
+        del legacy["conditions"]
+        self.assertFalse(compare_full_reports(legacy, report(0.4))["passed"])
+        for key in ("configured_quality_passed", "quality_gate"):
+            incomplete = report(0.4)
+            del incomplete[key]
+            self.assertFalse(compare_full_reports(incomplete, report(0.4))["passed"])
+        diagnostic = report(0.4)
+        diagnostic["conditions"]["alignment"]["Evaluation protocol"] = {
+            "purpose": "diagnostic"
+        }
+        self.assertFalse(compare_full_reports(diagnostic, diagnostic)["passed"])
+        short = report(0.4)
+        short["evalscope_native"]["subsets"].popitem()
+        with self.assertRaisesRegex(ResultProductError, "official MMStar subsets"):
+            compare_full_reports(short, short)
+        rejected = dict(report(0.4), quality_gate={"passed": False})
+        self.assertFalse(compare_full_reports(rejected, report(0.4))["passed"])
+        overridden = {
+            **report(0.4),
+            "configured_quality_passed": False,
+            "quality_gate": {"passed": True},
+        }
+        self.assertFalse(compare_full_reports(overridden, report(0.4))["passed"])
         with self.assertRaisesRegex(ResultProductError, "request audits"):
             compare_full_reports({**report(0.4), "requests_match": False}, report(0.4))
 
@@ -61,6 +112,7 @@ class MMStarRescoreTests(unittest.TestCase):
         thresholds=None,
         mode="managed",
         limited=False,
+        content="Guessing A",
         generations=(("max_tokens", 16),),
     ):
         count = len(generations)
@@ -163,7 +215,7 @@ class MMStarRescoreTests(unittest.TestCase):
                         "choices": [
                             {
                                 "stop_reason": reason,
-                                "message": {"content": "Guessing A"},
+                                "message": {"content": content},
                             }
                         ],
                         "usage": {"input_tokens": 1200, "output_tokens": tokens},
@@ -285,6 +337,7 @@ class MMStarRescoreTests(unittest.TestCase):
         self.assertEqual(report["parse_audit"], result["metadata"]["parse_audit"])
         changed = self.invoke(root, "--min-parseable-rate", "0")
         self.assertTrue(json.loads(changed.stdout)["quality_gate"]["passed"])
+        self.assertFalse(json.loads(changed.stdout)["configured_quality_passed"])
         self.assertEqual(_read(root / "result.json"), result)
         self.assertNotEqual(
             self.invoke(root, "--max-budget-exhausted-rate", "1.1").returncode, 0
@@ -292,6 +345,54 @@ class MMStarRescoreTests(unittest.TestCase):
         result["metadata"]["parse_audit"]["empty_output_count"] = 1
         _write(root / "result.json", result)
         self.assertIn("parse_audit", self.invoke(root).stderr)
+
+    def test_v3_reporting_override_does_not_replace_the_bound_gate(self):
+        from scripts.rescore_mmstar import quality_gate
+
+        stats = {
+            "protocol": {"version": 3},
+            "total": 100,
+            "answered": 95,
+            "max_tokens": 1,
+        }
+        self.assertTrue(quality_gate(stats, {})["passed"])
+        stricter = quality_gate(
+            stats, {}, reporting_overrides={"min_parseable_rate": 0.96}
+        )
+        self.assertFalse(stricter["passed"])
+        self.assertEqual(
+            stricter["checks"]["max_budget_exhausted_rate"]["threshold"], 0.01
+        )
+
+    def test_formal_v3_gate_rechecks_sample_evidence(self):
+        from model_evaluation.adapters.evaluator.evalscope import archived_mmstar
+        from model_evaluation.core.errors import ResultProductError
+        from model_evaluation.results import load_run
+
+        root = self.product(
+            thresholds={"mmstar_standard": "native"},
+            generations=(("stop", 1),),
+            content="A",
+        )
+        policy = {"require_images": True, "subset_counts": {"math": 1}}
+        with patch.object(archived_mmstar, "_full_policy", return_value=policy):
+            archived_mmstar.validate_full_run(load_run(root))
+            for path in (root / "samples").glob("*.jsonl"):
+                item = _read(path)
+                if "model_output" in item:
+                    item["model_output"]["choices"][0]["message"]["content"] = (
+                        "Guessing A"
+                    )
+                    _write(path, item)
+            with self.assertRaisesRegex(ResultProductError, "quality gate"):
+                archived_mmstar.validate_full_run(load_run(root))
+
+    def test_configured_gate_must_be_present(self):
+        root = self.product(thresholds={"min_parseable_rate": 0.5})
+        result = _read(root / "result.json")
+        del result["metadata"]["quality_gate"]
+        _write(root / "result.json", result)
+        self.assertIn("quality_gate", self.invoke(root).stderr)
 
     def test_legacy_context_requires_managed_startup_corroboration(self):
         root = self.product(legacy=True)

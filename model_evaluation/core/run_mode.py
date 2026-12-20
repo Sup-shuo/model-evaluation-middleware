@@ -9,9 +9,15 @@ def execution_scope(config: dict) -> dict:
     parameters = evaluation.get("parameters") or {}
     limit = execution.get("sample_limit", parameters.get("limit"))
     declared = config.get("run_mode") or execution.get("mode")
-    mode = (
-        "smoke" if declared == "smoke" else "limited" if limit is not None else "full"
-    )
+    protocol = evaluation.get("protocol") or {}
+    if declared == "diagnostic" or protocol.get("purpose") == "diagnostic":
+        return {"run_mode": "diagnostic", "sample_limit": limit}
+    if declared == "smoke" or execution.get("mode") == "smoke":
+        mode = "smoke"
+    elif declared == "limited" or limit is not None:
+        mode = "limited"
+    else:
+        mode = "full"
     return {"run_mode": mode, "sample_limit": limit}
 
 

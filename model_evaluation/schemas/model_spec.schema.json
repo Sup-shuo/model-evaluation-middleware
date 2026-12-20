@@ -40,6 +40,20 @@
         }
       }
     },
+    "capabilities": {
+      "type": "object", "additionalProperties": false, "minProperties": 1,
+      "properties": {
+        "source": {"enum": ["declared", "reviewed", "probed"]},
+        "tasks": {
+          "type": "object", "minProperties": 1,
+          "propertyNames": {"pattern": "^[a-z][a-z0-9_.-]*$"},
+          "additionalProperties": {"enum": ["supported", "unsupported", "unknown"]}
+        },
+        "modalities": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "output_types": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "recommended_benchmarks": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "common.schema.json#/$defs/id"}}
+      }
+    },
     "architecture": {
       "type": "string"
     },

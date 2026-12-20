@@ -23,6 +23,7 @@
     "source": {
       "$ref": "#/$defs/source"
     },
+    "capabilities": {"type": "object", "minProperties": 1},
     "architecture": {
       "type": "string",
       "minLength": 1

@@ -70,3 +70,13 @@ Result metadata and the offline rescore report include `response_audit`. Compare
 同一图片配两种长度的问题做预检。若输入词元数未增加，先排查模板是否丢失题干以及服务的用量统计。有效并发取请求批量和服务声明上限中的较小值。默认入口在评估日志记录 `MMSTAR_REQUEST_AUDIT`，其中客户端峰值不能直接当成服务端批次。离线复算的 `response_audit` 只提供诊断，不改变两套评分。
 
 全量评测中断后，上面的只读命令可核对已配对的全局题号和缺失记录。旧档无法证明实际加载的权重仍与当前文件一致，命令以非零状态退出，不会启动服务或复用缓存。
+
+### Interpreting a baseline check
+
+The two numeric checks feed `comparison.within_tolerance`. Formal acceptance
+also requires `comparison.quality_passed` and `comparison.comparable`. An
+unknown model revision, missing dataset snapshot, unresolved backend options
+or different experiment or artifact records will keep `comparison.passed`
+false. Inspect `comparison.comparison_blockers` before rerunning. A missing
+version cannot be recovered by relabeling an old result. Use the same
+[task protocol](task-matching.md) for both runs and verify the deployed inputs.

@@ -64,6 +64,7 @@
     "evaluator": {"$ref": "#/$defs/profileSelection"},
     "offline": {"type": "boolean"},
     "dataset_timeout_seconds": {"type": "number", "exclusiveMinimum": 0},
+    "protocol": {"type": "object", "minProperties": 1},
     "execution": {
       "type": "object",
       "additionalProperties": false,
@@ -103,6 +104,7 @@
         "name": {"type": "string", "minLength": 1},
         "source_type": {"enum": ["hf", "local", "registry", "other"]},
         "revision": {"type": "string"},
+        "capabilities": {"type": "object", "minProperties": 1},
         "architecture": {"type": "string", "minLength": 1},
         "quantization": {"type": "string", "minLength": 1},
         "format": {"type": "string", "minLength": 1},
