@@ -6,6 +6,15 @@
   "properties": {
     "thinking_mode": {"const": "disabled"},
     "caption_mode": {"enum": ["native", "short"]},
+    "service_restart": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["max_samples"],
+      "properties": {
+        "max_samples": {"type": "integer", "minimum": 1, "maximum": 5000},
+        "max_tokens": {"type": "integer", "minimum": 1}
+      }
+    },
     "scorer_root": {"type":"string","pattern":"^/"},
     "java_home": {"type":"string","pattern":"^/"}
   }

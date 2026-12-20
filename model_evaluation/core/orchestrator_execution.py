@@ -59,8 +59,7 @@ def _run_pipeline(orchestrator, context: RunContext) -> None:
     prepare_platform(orchestrator, context)
     prepare_dataset_and_task(orchestrator, context)
     preflight_evaluator(orchestrator, context)
-    start_service(orchestrator, context)
-    evaluate_and_publish(orchestrator, context)
+    evaluate_and_publish(orchestrator, context, start_service=start_service)
 
 
 def _record_pipeline_failure(

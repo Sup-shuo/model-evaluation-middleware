@@ -13,7 +13,12 @@ from tempfile import TemporaryDirectory
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
-from model_evaluation.sdk.coco_caption import audit_predictions, read_manifest
+from model_evaluation.sdk.coco_caption import (
+    audit_predictions,
+    read_manifest,
+    request_tokens,
+    segment_evidence,
+)
 from model_evaluation.sdk.http import request_json
 from model_evaluation.sdk.jsonutil import dumps, loads
 
@@ -170,6 +175,31 @@ def preflight(path):
         raise SystemExit(2) from exc
 
 
+def _window(task, count):
+    policy = task["protocol"].get("service_restart")
+    segment = task.get("service_segment")
+    if policy is None and segment is None:
+        return 0, count
+    if not policy or not segment:
+        raise ValueError("missing caption segment or policy")
+    start, stop = segment["start"], segment["stop"]
+    size = policy["max_samples"]
+    if (
+        type(start) is not int
+        or type(stop) is not int
+        or not 0 <= start < count
+        or start % size
+        or stop != min(start + size, count)
+    ):
+        raise ValueError("unexpected caption segment boundaries")
+    return start, stop
+
+
+def _read_records(path):
+    with path.open(encoding="utf-8") as stream:
+        return [loads(line) for line in stream]
+
+
 def run(root, url, model, task):
     scorer_version = dependencies()
     manifest = Path(task["manifest"])
@@ -179,26 +209,50 @@ def run(root, url, model, task):
     params = dict(task["protocol"]["generation"], model=model)
     predictions = root / "captions.jsonl"
     root.mkdir(parents=True, exist_ok=True)
+    start, stop = _window(task, len(rows))
+    policy = task["protocol"].get("service_restart")
+    path = root / f"segment-{start}.jsonl" if policy else predictions
+    ceiling = policy.get("max_tokens") if policy else None
+    spent = 0
     records = []
     with (
         (
             zipfile.ZipFile(store) if data["image_store_is_zip"] else nullcontext()
         ) as archive,
-        predictions.open("x", encoding="utf-8") as f,
+        path.open("x", encoding="utf-8") as f,
     ):
-        for row in rows:
+        for row in rows[start:stop]:
+            if ceiling is not None and spent + task["context_length"] > ceiling:
+                raise ValueError("Service token budget exhausted. Reduce max_samples.")
             image = image_bytes(row, store, archive)
             record = dict(
                 predict(url, params, task["protocol"]["prompt"], image),
                 image_id=row["image_id"],
             )
             audit_predictions([row], [record], params, protocol=task["protocol"])
+            if policy:
+                record["segment_start"] = start
+                spent += request_tokens(record, task["context_length"])
             print(dumps(record, ensure_ascii=False), file=f, flush=True)
             records.append(record)
+    if policy:
+        if _read_records(path) != records:
+            raise ValueError("caption segment replay failed")
+        if stop < len(rows):
+            return
+        records = []
+        for offset in range(0, len(rows), policy["max_samples"]):
+            chunk = _read_records(root / f"segment-{offset}.jsonl")
+            if len(chunk) != min(policy["max_samples"], len(rows) - offset):
+                raise ValueError("incomplete caption segment")
+            records.extend(chunk)
     gate = audit_predictions(rows, records, params, protocol=task["protocol"])
-    replay = [
-        loads(line) for line in predictions.read_text(encoding="utf-8").splitlines()
-    ]
+    segments = segment_evidence(records, task["protocol"], task.get("context_length"))
+    if policy:
+        with predictions.open("x", encoding="utf-8") as stream:
+            for record in records:
+                print(dumps(record, ensure_ascii=False), file=stream)
+    replay = _read_records(predictions)
     with tokenizer_workspace(root):
         native = score(rows, records)
         rescored = score(rows, replay)
@@ -211,6 +265,7 @@ def run(root, url, model, task):
     report = {
         "native": native,
         "quality_gate": gate,
+        **segments,
         "scorer_version": scorer_version,
         "protocol": task["protocol"],
         "model": model,

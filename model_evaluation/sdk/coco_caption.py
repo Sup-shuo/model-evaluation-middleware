@@ -23,6 +23,41 @@ def caption_lengths(records):
     }
 
 
+def request_tokens(record, context_length):
+    usage = record["usage"]
+    count = usage["prompt_tokens"] + usage["completion_tokens"]
+    reported = usage.get("total_tokens", count)
+    if type(reported) is not int or reported != count:
+        raise ValueError("inconsistent caption token usage")
+    if count > context_length:
+        raise ValueError("caption request exceeds context length")
+    return count
+
+
+def segment_evidence(records, protocol, context_length):
+    """Rebuild the ordered service boundaries from archived request evidence."""
+    policy = protocol.get("service_restart")
+    if not policy:
+        return {}
+    size = policy["max_samples"]
+    ceiling = policy.get("max_tokens")
+    segments = []
+    for start in range(0, len(records), size):
+        stop = min(start + size, len(records))
+        spent = 0
+        for record in records[start:stop]:
+            if (
+                type(record.get("segment_start")) is not int
+                or record["segment_start"] != start
+            ):
+                raise ValueError("caption service segment mismatch")
+            if ceiling is not None and spent + context_length > ceiling:
+                raise ValueError("caption service token budget exhausted")
+            spent += request_tokens(record, context_length)
+        segments.append({"start": start, "stop": stop, "total_tokens": spent})
+    return {"service_segments": segments}
+
+
 def read_manifest(path):
     manifest = loads(Path(path).read_text(encoding="utf-8"))
     rows = manifest["rows"]
@@ -70,7 +105,12 @@ def audit_predictions(rows, records, params, *, protocol=None):
             if short and protocol["prompt"] != SHORT_PROMPT:
                 raise ValueError("unexpected short caption prompt")
             # Legacy native runs did not store the text or message order.
-            if short or "prompt" in record or "order" in record:
+            if (
+                short
+                or "service_restart" in protocol
+                or "prompt" in record
+                or "order" in record
+            ):
                 if record.get("prompt") != protocol["prompt"] or record.get(
                     "order"
                 ) != ["image_url", "text"]:

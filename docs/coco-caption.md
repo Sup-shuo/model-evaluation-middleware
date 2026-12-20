@@ -74,6 +74,42 @@ The canonical result includes `metadata.caption_mode` and
 Word counts are diagnostic. The two modes have distinct protocol fingerprints.
 Run each mode separately and compare platforms within the same mode.
 
+## Restart a managed service between segments
+
+By default one backend serves the whole run. To bound the lifetime of a
+managed backend, set `service_restart` for either caption mode.
+
+```yaml
+evaluator:
+  profile: caption
+  parameters:
+    caption_mode: short
+    service_restart:
+      max_samples: 1800
+      max_tokens: 3000000
+```
+
+The full split now uses three service instances for 1800, 1800 and 1400
+images in manifest order. A smoke run fitting in one segment starts only
+one instance. The executor retains the device and port leases, checks
+cleanup before restarting, then checks service readiness and input identity
+again. It records intermediate stops in `logs/service_restarts.jsonl`.
+The final stop appears in the normal run cleanup report.
+
+`max_samples` is required and ranges from 1 through 5000. The optional
+`max_tokens` bounds cumulative prompt and completion tokens per instance.
+It leaves the per-response generation limit unchanged. Before each request,
+the remaining budget must fit one full service context. If it cannot, the
+run stops. Reduce `max_samples` for the next run. A failed run retains its
+diagnostics. A fresh run starts at the first selected image.
+
+Only the last segment assembles the ordered predictions. The evaluator
+checks coverage and request evidence, applies the quality gate to the
+whole selection and scores it twice. The result's `metadata.service_segments`
+records each zero-based, half-open range and its token total. The restart
+policy participates in the protocol fingerprint and comparison checks.
+Keep the policy fixed within a comparison.
+
 ## Plan and verify
 
 An Evaluation can use an inline model or a model catalog entry. Replace the

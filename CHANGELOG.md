@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Added optional managed service restarts for COCO Caption. Each segment
+  keeps the same resource leases and records token usage. The evaluator
+  scores the complete ordered split after the final segment.
+
 - Added an optional short prompt for COCO Caption with separate protocol
   identity, request checks and word count diagnostics. Scoring uses the
   installed Stanford tokenizer jar directly on mounted output stores.

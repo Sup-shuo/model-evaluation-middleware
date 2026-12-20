@@ -7,6 +7,7 @@ from model_evaluation.sdk.coco_caption import (
     audit_predictions,
     caption_lengths,
     read_manifest,
+    segment_evidence,
 )
 from model_evaluation.sdk.http import normalize_http_base_url
 from model_evaluation.sdk.jsonutil import dumps, loads
@@ -80,6 +81,30 @@ def plan_evaluate(i, c):
         raise AdapterError(
             "COMPATIBILITY_ERROR", "Insufficient or unknown caption context length"
         )
+    segment = c.get("service_segment")
+    policy = task["protocol"].get("service_restart")
+    if (policy is None) != (segment is None):
+        raise AdapterError(
+            "CONFIG_INVALID", "Caption restart policy and segment disagree"
+        )
+    if segment is not None:
+        dimensions = i["task"]["execution"]["service_segments"]
+        if dimensions["size"] != policy["max_samples"] or dimensions["samples"] != min(
+            task["limit"] or 5000, 5000
+        ):
+            raise AdapterError(
+                "CONFIG_INVALID", "Caption segment plan disagrees with task"
+            )
+        if (
+            policy.get("max_tokens", service["context_length"])
+            < service["context_length"]
+        ):
+            raise AdapterError(
+                "CONFIG_INVALID", "Service token budget must cover one context"
+            )
+        task = dict(
+            task, service_segment=segment, context_length=service["context_length"]
+        )
     root = Path(i["output_root"]).resolve()
     runner = Path(__file__).with_name("runner.py").resolve()
     process = {
@@ -92,6 +117,8 @@ def plan_evaluate(i, c):
         "stderr": {"mode": "merge_stdout"},
         "timeout_seconds": 172800,
     }
+    if segment is not None:
+        process["metadata"] = {"service_segment": segment}
     return {"process": process, "raw_result_root": str(root)}
 
 
@@ -116,11 +143,15 @@ def normalize(i, c):
             dict(meta["protocol"]["generation"], model=model),
             protocol=meta["protocol"],
         )
+        segments = segment_evidence(
+            records, meta["protocol"], service["context_length"]
+        )
         if (
             report["protocol"] != meta["protocol"]
             or report["model"] != model
             or report["points_multiplier"] != 100
             or report["quality_gate"] != gate
+            or report.get("service_segments") != segments.get("service_segments")
             or set(native) != set(METRICS)
             or any(type(x) not in (float, int) or x < 0 for x in native.values())
         ):
@@ -140,6 +171,7 @@ def normalize(i, c):
             "quality_gate": gate,
             "caption_mode": meta["protocol"].get("caption_mode", "native"),
             "caption_lengths": caption_lengths(records),
+            **segments,
             "protocol_fingerprint": task["protocol_fingerprint"],
             "scorer_version": report.get("scorer_version"),
             "comparison_execution": {

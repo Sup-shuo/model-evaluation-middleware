@@ -1,5 +1,6 @@
-"""Run a COCO smoke through the production planner, adapter RPCs and archive."""
+"""Run COCO through the production planner, adapter RPCs and archive."""
 
+import base64
 import io
 import json
 import subprocess
@@ -7,6 +8,7 @@ import tempfile
 import unittest
 from contextlib import nullcontext, redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import yaml
@@ -15,7 +17,7 @@ from model_evaluation import package_root
 from model_evaluation.adapters.evaluator.coco_caption import runner
 from model_evaluation.core.app import Application
 from model_evaluation.core.dispatch_inputs import backend_task_inputs
-from model_evaluation.core.errors import ConfigError
+from model_evaluation.core.errors import CleanupCriticalError, ConfigError, ProcessError
 from model_evaluation.results import load_run
 from model_evaluation.sdk.coco_caption import METRICS, SHORT_PROMPT
 
@@ -28,7 +30,7 @@ class CaptionPipelineTests(unittest.TestCase):
         self.app = Application(package_root(), self.root)
         self.app.host_runtime_root = self.root / "runtime"
 
-    def prepare(self, mode=None):
+    def prepare(self, mode=None, *, restart=None, smoke=True):
         rows = []
         for i in range(1, 5001):
             name = f"COCO_val2014_{i:012d}.jpg"
@@ -67,15 +69,25 @@ class CaptionPipelineTests(unittest.TestCase):
         }
         evaluation["benchmarks"] = ["coco_karpathy_test"]
         evaluation["evaluator"] = {"profile": "caption"}
+        if not smoke:
+            evaluation["models"][0]["capabilities"] = {
+                "tasks": {"image_captioning": "supported"},
+                "output_types": ["free_text"],
+                "modalities": ["image", "text"],
+            }
         if mode is not None:
             evaluation["evaluator"]["parameters"] = {"caption_mode": mode}
+        if restart is not None:
+            evaluation["evaluator"].setdefault("parameters", {})["service_restart"] = (
+                restart
+            )
         system_path, eval_path = (
             self.root / "system.yaml",
             self.root / "evaluation.yaml",
         )
         system_path.write_text(json.dumps(system))
         eval_path.write_text(json.dumps(evaluation))
-        matrix, _ = self.app.user_matrix_plan(system_path, eval_path, smoke=True)
+        matrix, _ = self.app.user_matrix_plan(system_path, eval_path, smoke=smoke)
         return matrix["plans"][0]
 
     def fake_service(self, orchestrator, context):
@@ -200,3 +212,149 @@ class CaptionPipelineTests(unittest.TestCase):
             sample["parameters"], {k: v for k, v in payload.items() if k != "messages"}
         )
         self.assertEqual(score.call_count, 2)
+
+    def run_segmented(
+        self, size, *, cleanup="clean", fail_segment=None, backend_exit=None
+    ):
+        plan = self.prepare(
+            "short",
+            restart={"max_samples": size, "max_tokens": 3_000_000},
+            smoke=False,
+        )
+        controller = self.app.orchestrator()
+        self.starts = []
+        self.stops = []
+        self.sent = []
+        self.scored = []
+
+        def start(orchestrator, context):
+            self.assertEqual(context.mode, "managed")
+            self.assertEqual(len(self.starts), len(self.stops))
+            self.assertIsNone(context.backend_handle)
+            self.assertEqual(
+                context.task["execution"]["service_segments"],
+                {"samples": 5000, "size": size},
+            )
+            self.fake_service(orchestrator, context)
+            self.starts.append(len(self.sent))
+            pid = len(self.starts)
+            process = SimpleNamespace(poll=lambda: backend_exit)
+            context.backend_handle = SimpleNamespace(
+                pid=pid,
+                pgid=pid,
+                poll=process.poll,
+                process=process,
+            )
+
+        def stop(handle, **kwargs):
+            self.stops.append((handle.pid, len(self.sent)))
+            return {"status": cleanup, "pid": handle.pid, "pgid": handle.pgid}
+
+        def run(spec):
+            if fail_segment == len(self.starts) and spec["argv"][2] != "--preflight":
+                return subprocess.CompletedProcess(spec["argv"], 17, "", "")
+            return self.evaluate_locally(spec)
+
+        def transport(url, *, payload, **kwargs):
+            image, prompt = payload["messages"][0]["content"]
+            self.assertEqual(prompt["text"], SHORT_PROMPT)
+            encoded = image["image_url"]["url"].split(",", 1)[1]
+            number = int.from_bytes(base64.b64decode(encoded), "big")
+            self.sent.append(number)
+            return 200, {
+                "model": "mock",
+                "usage": {
+                    "prompt_tokens": 1024,
+                    "completion_tokens": 3,
+                    "total_tokens": 1027,
+                },
+                "choices": [
+                    {
+                        "finish_reason": "stop",
+                        "message": {"content": f"Image {number}."},
+                    }
+                ],
+            }
+
+        def score(rows, records):
+            self.scored.append((len(rows), len(records)))
+            self.assertEqual([x["image_id"] for x in records], self.sent)
+            return dict.fromkeys(METRICS, 0.25)
+
+        with (
+            patch("model_evaluation.core.orchestrator_execution.start_service", start),
+            patch.object(controller.pm, "stop_with_report", stop),
+            patch.object(controller.pm, "run", run),
+            patch.object(runner, "dependencies", return_value="test-scorer"),
+            patch.object(
+                runner,
+                "image_bytes",
+                lambda row, *_: row["image_id"].to_bytes(5, "big"),
+            ),
+            patch.object(runner, "request_json", transport),
+            patch.object(runner, "tokenizer_workspace", return_value=nullcontext()),
+            patch.object(runner, "score", score),
+        ):
+            return controller.execute(plan)
+
+    def test_restart_scores_the_whole_split_twice(self):
+        root = self.run_segmented(1800)
+        self.assertEqual(self.starts, [0, 1800, 3600])
+        self.assertEqual(self.stops, [(1, 1800), (2, 3600), (3, 5000)])
+        self.assertEqual(self.sent, list(range(1, 5001)))
+        self.assertEqual(self.scored, [(5000, 5000)] * 2)
+        log = (root / "logs/service_restarts.jsonl").read_text().splitlines()
+        restarts = [json.loads(line) for line in log]
+        self.assertEqual(
+            [row["segment"] for row in restarts],
+            [{"start": 0, "stop": 1800}, {"start": 1800, "stop": 3600}],
+        )
+        self.assertEqual([r["cleanup"]["status"] for r in restarts], ["clean"] * 2)
+        product = load_run(root)
+        self.assertEqual(product.outcome, "success")
+        self.assertEqual(product.terminal()["cleanup"]["status"], "clean")
+        self.assertEqual(product.summary()["effective_samples"], 5000)
+        self.assertEqual(
+            product.result()["metadata"]["service_segments"],
+            [
+                {"start": a, "stop": b, "total_tokens": (b - a) * 1027}
+                for a, b in [(0, 1800), (1800, 3600), (3600, 5000)]
+            ],
+        )
+        samples = (root / "samples/captions.jsonl").read_text().splitlines()
+        self.assertEqual([json.loads(line)["image_id"] for line in samples], self.sent)
+
+    def test_failed_cleanup_blocks_next_service(self):
+        with self.assertRaises(CleanupCriticalError) as raised:
+            self.run_segmented(2, cleanup="incomplete")
+        self.assertEqual(self.starts, [0])
+        self.assertEqual(self.sent, [1, 2])
+        self.assertFalse(self.scored)
+        root = Path(raised.exception.details["run_dir"])
+        terminal = json.loads((root / "terminal.json").read_text())
+        self.assertEqual(terminal["outcome"], "failed")
+        self.assertEqual(terminal["cleanup"]["status"], "incomplete")
+        self.assertFalse((root / "result.json").exists())
+
+    def test_unexpected_backend_exit_blocks_next_service(self):
+        with self.assertRaisesRegex(ProcessError, "backend exited") as raised:
+            self.run_segmented(2, backend_exit=0)
+        self.assertEqual(self.starts, [0])
+        self.assertEqual(self.stops, [(1, 2)])
+        self.assertEqual(self.sent, [1, 2])
+        self.assertFalse(self.scored)
+        root = Path(raised.exception.details["run_dir"])
+        self.assertFalse((root / "result.json").exists())
+
+    def test_second_evaluator_failure_stops_current_service(self):
+        with self.assertRaises(ProcessError) as raised:
+            self.run_segmented(2, fail_segment=2)
+        self.assertEqual(self.starts, [0, 2])
+        self.assertEqual(self.stops, [(1, 2), (2, 2)])
+        self.assertEqual(self.sent, [1, 2])
+        self.assertFalse(self.scored)
+        root = Path(raised.exception.details["run_dir"])
+        failure = json.loads((root / "failure.json").read_text())
+        self.assertEqual(failure["process"]["evaluator"]["returncode"], 17)
+        self.assertEqual(failure["cleanup"]["status"], "clean")
+        self.assertFalse((root / "result.json").exists())

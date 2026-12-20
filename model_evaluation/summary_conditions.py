@@ -57,6 +57,8 @@ def comparison_conditions(
         alignment["Evaluation protocol"] = evaluator["protocol"]
     if framework == "coco_caption":
         alignment["Caption mode"] = metadata.get("caption_mode", "native")
+        if "service_restart" in parameters:
+            alignment["Service restart policy"] = parameters["service_restart"]
         alignment["Evaluator version"] = metadata.get("scorer_version")
         alignment["Declared dataset snapshot revision"] = (
             config["benchmark"].get("metadata", {}).get("dataset_snapshot_revision")

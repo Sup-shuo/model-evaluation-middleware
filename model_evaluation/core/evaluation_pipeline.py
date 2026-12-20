@@ -10,13 +10,16 @@ from model_evaluation.core.compatibility import (
     merge_fact_sets,
 )
 from model_evaluation.core.errors import (
+    CleanupCriticalError,
     CompatibilityError,
     ModelEvalError,
     ProcessError,
 )
 from model_evaluation.core.performance import build_performance
 from model_evaluation.core.results import iso_now, plan_timezone, publish_result
+from model_evaluation.core.run_finalization import _stop_backend
 from model_evaluation.core.run_lifecycle import RunContext
+from model_evaluation.core.serialization import json_dumps_strict
 
 
 def _check_runtime_compatibility(orchestrator, context: RunContext) -> None:
@@ -67,6 +70,7 @@ def _verify_bound_inputs(orchestrator, context: RunContext) -> None:
 def _plan_evaluation(
     orchestrator,
     context: RunContext,
+    segment: dict | None = None,
 ) -> tuple[dict, Path, dict]:
     plan = orchestrator._invoke(
         context.evaluator,
@@ -85,6 +89,7 @@ def _plan_evaluation(
             "workspace": str(context.run_dir),
             "cache_root": str(orchestrator.cache_root),
             "offline": context.offline,
+            **({"service_segment": segment} if segment is not None else {}),
         },
         timeout=30,
     )
@@ -95,6 +100,11 @@ def _plan_evaluation(
     )
     plan["raw_result_root"] = str(raw_root)
     process = plan["process"]
+    if (
+        segment is not None
+        and (process.get("metadata") or {}).get("service_segment") != segment
+    ):
+        raise CompatibilityError("Evaluator did not acknowledge the service segment")
     process.setdefault("metadata", {}).update(
         {"role": "evaluator", "run_id": context.run_id}
     )
@@ -234,11 +244,87 @@ def _publish(
     )
 
 
-def evaluate_and_publish(orchestrator, context: RunContext) -> None:
-    _check_runtime_compatibility(orchestrator, context)
-    _verify_bound_inputs(orchestrator, context)
-    evaluation_plan, raw_root, process = _plan_evaluation(orchestrator, context)
-    timing = _run_evaluator(orchestrator, context, process)
+def _segments(context):
+    plan = context.task.get("execution", {}).get("service_segments")
+    if plan is None:
+        yield None
+        return
+    if context.mode != "managed":
+        raise CompatibilityError("Service segments require a managed backend")
+    samples, size = plan["samples"], plan["size"]
+    if any(type(n) is not int or n <= 0 for n in (samples, size)):
+        raise CompatibilityError("Invalid service segment dimensions")
+    for start in range(0, samples, size):
+        yield {"start": start, "stop": min(start + size, samples)}
+
+
+def _finish_segment(orchestrator, context, segment):
+    report = _stop_backend(
+        orchestrator, context.backend_handle, context.backend_shutdown
+    )
+    error = report.pop("_internal_error", None)
+    clean = report.get("status") == "clean" and not report.get(
+        "owned_process_group_remaining"
+    )
+    if clean:
+        context.backend_handle = None
+        context.backend_shutdown = None
+    with (context.run_dir / "logs" / "service_restarts.jsonl").open(
+        "a", encoding="utf-8"
+    ) as log:
+        log.write(
+            json_dumps_strict(
+                {"segment": segment, "cleanup": orchestrator._redact_diagnostic(report)}
+            )
+            + "\n"
+        )
+    if not clean or error is not None:
+        # Retain an unresolved handle for the finalizer's idempotent cleanup.
+        raise CleanupCriticalError(
+            "Cannot restart after incomplete backend cleanup",
+            details={"cleanup_status": "incomplete"},
+        ) from error
+    context.service = None
+    context.evaluator_returncode = None
+
+
+def evaluate_and_publish(orchestrator, context: RunContext, *, start_service) -> None:
+    # All segments stay inside the same run and resource leases. Only the last
+    # evaluator produces the complete result for normalization and publication.
+    previous = timing = identity = None
+    for segment in _segments(context):
+        if previous is not None:
+            _finish_segment(orchestrator, context, previous)
+        start_service(orchestrator, context)
+        _check_runtime_compatibility(orchestrator, context)
+        _verify_bound_inputs(orchestrator, context)
+        evaluation_plan, raw_root, process = _plan_evaluation(
+            orchestrator, context, segment
+        )
+        if segment is not None:
+            service = context.service
+            if context.backend_handle is None or service.get("ownership") != "managed":
+                raise CompatibilityError("Service restart requires an owned process")
+            current = (
+                service["model"],
+                service["protocols"],
+                service.get("context_length"),
+                raw_root,
+            )
+            if identity is not None and current != identity:
+                raise CompatibilityError(
+                    "Service or output identity changed between segments"
+                )
+            identity = current
+        elapsed = _run_evaluator(orchestrator, context, process)
+        if segment is not None and context.backend_handle.process.poll() is not None:
+            raise ProcessError("Managed backend exited before segment completion")
+        if timing is None:
+            timing = elapsed
+        else:
+            timing["finished_at"] = elapsed["finished_at"]
+            timing["duration_seconds"] += elapsed["duration_seconds"]
+        previous = segment
     result_model = _result_model(context)
     result = _normalize_result(
         orchestrator,

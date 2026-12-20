@@ -245,6 +245,8 @@ Core 不要求所有 DatasetArtifact 一定带逐文件 SHA 或 fingerprint。re
 
 Binding 将 Benchmark + DatasetArtifact + Evaluation 转换为框架任务，返回 task id/root、生成文件、execution、metric contract、provenance 和 `protocol_fingerprint`。
 
+需要定期重启托管服务时，Binding 可在 `execution.service_segments` 中给出选定样本数 `samples` 和每段上限 `size`。Core 按顺序在 `plan_evaluate` 的 `context.service_segment` 中传递从零开始、左闭右开的 `{start, stop}`，Evaluator 须在 `process.metadata.service_segment` 原样确认。所有分段共用一次运行的资源锁和输出根目录。Core 确认上一进程组清理成功后才启动下一段。Evaluator 负责保存中间证据并在末段汇总全量结果，Core 只执行一次标准化和发布。未声明分段的任务沿用单次执行流程。
+
 Protocol fingerprint 必须来自实际影响任务语义的规范化输入，例如 benchmark protocol、dataset revision、integrity policy、framework revision 和生成任务文件；basic 数据策略不需要扫描数据内容。
 
 ### CanonicalResult

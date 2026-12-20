@@ -237,6 +237,12 @@ class CampaignTests(unittest.TestCase):
             ("deployment", "extra_args", ["--some-option"], "backend.extra_args"),
             ("evaluation", "thinking_mode", "enabled", "evaluator.thinking_mode"),
             ("evaluation", "caption_mode", "short", "evaluator.caption_mode"),
+            (
+                "evaluation",
+                "service_restart",
+                {"max_samples": 1800},
+                "evaluator.service_restart",
+            ),
             ("dataset", "files", ["another.json"], "dataset.files"),
         ):
             with self.subTest(label=label):

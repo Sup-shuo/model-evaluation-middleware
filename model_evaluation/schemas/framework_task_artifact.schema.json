@@ -52,6 +52,15 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "service_segments": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["samples", "size"],
+          "properties": {
+            "samples": {"type": "integer", "minimum": 1},
+            "size": {"type": "integer", "minimum": 1}
+          }
+        },
         "inference": {
           "type": "array",
           "uniqueItems": true,
