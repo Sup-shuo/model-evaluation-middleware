@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Added an optional short prompt for COCO Caption with separate protocol
+  identity, request checks and word count diagnostics. Scoring uses the
+  installed Stanford tokenizer jar directly on mounted output stores.
+
 - Added opt-in memory-aware device selection for managed vLLM. Ascend can
   use one device or an HCCS pair. MLU supports a single device. The executor
   rechecks the frozen selection under exclusive device and port leases.

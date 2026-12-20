@@ -1,11 +1,26 @@
 """Shared, dependency-free checks for the Karpathy test split and its outputs."""
 
 from pathlib import Path
+from statistics import median
 
 from model_evaluation.sdk.jsonutil import loads
 from model_evaluation.sdk.repetition import repeated_tail
 
 METRICS = ("CIDEr", "BLEU-4", "ROUGE-L")
+SHORT_PROMPT = (
+    "Write one short English sentence of 10 to 15 words describing the main action "
+    "and objects in this image. Output only the sentence."
+)
+
+
+def caption_lengths(records):
+    """Report compliance without truncating, dropping or rescoring captions."""
+    lengths = [len(record["caption"].split()) for record in records]
+    return {
+        "samples": len(lengths),
+        "median_words": median(lengths),
+        "in_range": sum(10 <= size <= 15 for size in lengths),
+    }
 
 
 def read_manifest(path):
@@ -44,12 +59,22 @@ def read_manifest(path):
     return manifest
 
 
-def audit_predictions(rows, records, params):
+def audit_predictions(rows, records, params, *, protocol=None):
     if not rows or len(rows) != len(records):
         raise ValueError("caption count disagrees with selected split")
     repeats = limits = 0
     captions = set()
     for row, record in zip(rows, records):
+        if protocol is not None:
+            short = protocol.get("caption_mode") == "short"
+            if short and protocol["prompt"] != SHORT_PROMPT:
+                raise ValueError("unexpected short caption prompt")
+            # Legacy native runs did not store the text or message order.
+            if short or "prompt" in record or "order" in record:
+                if record.get("prompt") != protocol["prompt"] or record.get(
+                    "order"
+                ) != ["image_url", "text"]:
+                    raise ValueError("caption request disagrees with protocol")
         caption = record["caption"]
         usage = record["usage"]
         tokens = usage["completion_tokens"]

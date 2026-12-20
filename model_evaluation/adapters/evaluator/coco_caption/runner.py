@@ -24,14 +24,17 @@ def tokenizer_workspace(root):
     from pycocoevalcap.tokenizer import ptbtokenizer as ptb
 
     original = ptb.__file__
-    jar = Path(original).with_name(ptb.STANFORD_CORENLP_3_4_1_JAR).resolve(strict=True)
+    name = ptb.STANFORD_CORENLP_3_4_1_JAR
+    jar = (Path(original).parent / name).resolve(strict=True)
     with TemporaryDirectory(dir=root) as temp:
-        (Path(temp) / jar.name).symlink_to(jar)
+        # Some mounted output stores materialize symlinks as empty files.
+        ptb.STANFORD_CORENLP_3_4_1_JAR = str(jar)
         ptb.__file__ = str(Path(temp) / "ptbtokenizer.py")
         try:
             yield
         finally:
             ptb.__file__ = original
+            ptb.STANFORD_CORENLP_3_4_1_JAR = name
 
 
 def score(rows, records):
@@ -104,6 +107,8 @@ def predict(url, params, prompt, image):
     return {
         "caption": choice["message"]["content"].strip(),
         "parameters": params,
+        "prompt": content[1]["text"],
+        "order": [item["type"] for item in content],
         "input_bytes": len(image),
         "usage": reply["usage"],
         "stop": choice["finish_reason"],
@@ -124,7 +129,11 @@ def dependencies():
     ):
         import_module(package)
     ptb = import_module("pycocoevalcap.tokenizer.ptbtokenizer")
-    Path(ptb.__file__).with_name(ptb.STANFORD_CORENLP_3_4_1_JAR).resolve(strict=True)
+    jar = (Path(ptb.__file__).parent / ptb.STANFORD_CORENLP_3_4_1_JAR).resolve(
+        strict=True
+    )
+    with zipfile.ZipFile(jar) as archive:
+        archive.getinfo("edu/stanford/nlp/process/PTBTokenizer.class")
     try:
         return version("pycocoevalcap")
     except PackageNotFoundError:
@@ -183,10 +192,10 @@ def run(root, url, model, task):
                 predict(url, params, task["protocol"]["prompt"], image),
                 image_id=row["image_id"],
             )
-            audit_predictions([row], [record], params)
+            audit_predictions([row], [record], params, protocol=task["protocol"])
             print(dumps(record, ensure_ascii=False), file=f, flush=True)
             records.append(record)
-    gate = audit_predictions(rows, records, params)
+    gate = audit_predictions(rows, records, params, protocol=task["protocol"])
     replay = [
         loads(line) for line in predictions.read_text(encoding="utf-8").splitlines()
     ]

@@ -3,13 +3,26 @@
 import hashlib
 import json
 
-from model_evaluation.sdk.coco_caption import METRICS, read_manifest
+from model_evaluation.sdk.coco_caption import METRICS, SHORT_PROMPT, read_manifest
 from model_evaluation.sdk.runtime import AdapterError
+
+
+def _protocol(i):
+    protocol = i["benchmark"].get("protocol", {})
+    mode = i["evaluation"].get("parameters", {}).get("caption_mode", "native")
+    if mode not in ("native", "short") or "caption_mode" in protocol:
+        raise AdapterError(
+            "CONFIG_INVALID",
+            "Set caption_mode to native or short in evaluator parameters",
+        )
+    if mode == "short":
+        return dict(protocol, caption_mode=mode, prompt=SHORT_PROMPT)
+    return protocol
 
 
 def requirements(i, c):
     b = i["benchmark"]
-    p = b.get("protocol", {})
+    p = _protocol(i)
     params = i["evaluation"].get("parameters", {})
     if (
         b["dataset"]["provider"] != "local_files"
@@ -19,7 +32,7 @@ def requirements(i, c):
         or set(b["metrics"]) != set(METRICS)
         or i["evaluation"]["framework"]["adapter"] != "coco_caption"
         or params.get("thinking_mode") != "disabled"
-        or set(params) - {"scorer_root", "java_home", "thinking_mode"}
+        or set(params) - {"scorer_root", "java_home", "thinking_mode", "caption_mode"}
     ):
         raise AdapterError(
             "CONFIG_INVALID",
@@ -49,7 +62,7 @@ def fingerprint(i, c):
     # Required Binding protocol identity. No dataset or media bytes are hashed.
     basis = [
         "coco_caption/v1",
-        i["benchmark"]["protocol"],
+        _protocol(i),
         i["dataset_artifact"]["revision"],
         i["evaluation"].get("protocol"),
         i["evaluation"].get("execution"),
@@ -79,7 +92,7 @@ def build_task(i, c):
         "metrics": {"namespace": "canonical", "required": list(METRICS)},
         "metadata": {
             "manifest": manifest,
-            "protocol": b["protocol"],
+            "protocol": _protocol(i),
             "limit": i["evaluation"].get("execution", {}).get("sample_limit"),
         },
     }

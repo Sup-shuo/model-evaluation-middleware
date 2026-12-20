@@ -2,7 +2,12 @@
 
 from pathlib import Path
 
-from model_evaluation.sdk.coco_caption import METRICS, audit_predictions, read_manifest
+from model_evaluation.sdk.coco_caption import (
+    METRICS,
+    audit_predictions,
+    caption_lengths,
+    read_manifest,
+)
 from model_evaluation.sdk.http import normalize_http_base_url
 from model_evaluation.sdk.jsonutil import dumps, loads
 from model_evaluation.sdk.runtime import AdapterError
@@ -106,7 +111,10 @@ def normalize(i, c):
             loads(line) for line in samples.read_text(encoding="utf-8").splitlines()
         ]
         gate = audit_predictions(
-            rows, records, dict(meta["protocol"]["generation"], model=model)
+            rows,
+            records,
+            dict(meta["protocol"]["generation"], model=model),
+            protocol=meta["protocol"],
         )
         if (
             report["protocol"] != meta["protocol"]
@@ -130,6 +138,8 @@ def normalize(i, c):
         "metrics": metrics,
         "metadata": {
             "quality_gate": gate,
+            "caption_mode": meta["protocol"].get("caption_mode", "native"),
+            "caption_lengths": caption_lengths(records),
             "protocol_fingerprint": task["protocol_fingerprint"],
             "scorer_version": report.get("scorer_version"),
             "comparison_execution": {

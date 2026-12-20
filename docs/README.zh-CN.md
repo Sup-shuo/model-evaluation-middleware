@@ -15,7 +15,7 @@
 | 理解 System、Model、Evaluation 三类配置 | [配置总览](configuration.md) |
 | 配置模型能力与诊断实验 | [任务匹配](task-matching.md) |
 | 为多个平台生成计划 | [批量规划](campaign.md) |
-| 评测图像描述 | [COCO Caption](coco-caption.md) |
+| 评测图像描述 | [COCO Caption 原生与短描述模式](coco-caption.md#choose-a-caption-mode) |
 | 查找 CLI 命令 | [CLI 命令索引](cli-reference.md) |
 | 运行本地或外部调度 Matrix | [Matrix 完整执行链路](matrix-execution.md) |
 | 列出、检查或迁移配置目录 | [配置目录管理](configuration/management.md) |

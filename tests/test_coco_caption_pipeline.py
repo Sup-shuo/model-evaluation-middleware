@@ -15,8 +15,9 @@ from model_evaluation import package_root
 from model_evaluation.adapters.evaluator.coco_caption import runner
 from model_evaluation.core.app import Application
 from model_evaluation.core.dispatch_inputs import backend_task_inputs
+from model_evaluation.core.errors import ConfigError
 from model_evaluation.results import load_run
-from model_evaluation.sdk.coco_caption import METRICS
+from model_evaluation.sdk.coco_caption import METRICS, SHORT_PROMPT
 
 
 class CaptionPipelineTests(unittest.TestCase):
@@ -27,7 +28,7 @@ class CaptionPipelineTests(unittest.TestCase):
         self.app = Application(package_root(), self.root)
         self.app.host_runtime_root = self.root / "runtime"
 
-    def prepare(self):
+    def prepare(self, mode=None):
         rows = []
         for i in range(1, 5001):
             name = f"COCO_val2014_{i:012d}.jpg"
@@ -66,6 +67,8 @@ class CaptionPipelineTests(unittest.TestCase):
         }
         evaluation["benchmarks"] = ["coco_karpathy_test"]
         evaluation["evaluator"] = {"profile": "caption"}
+        if mode is not None:
+            evaluation["evaluator"]["parameters"] = {"caption_mode": mode}
         system_path, eval_path = (
             self.root / "system.yaml",
             self.root / "evaluation.yaml",
@@ -116,14 +119,29 @@ class CaptionPipelineTests(unittest.TestCase):
                 runner.run(Path(argv[2]), argv[3], argv[4], json.loads(argv[5]))
         return subprocess.CompletedProcess(argv, 0, output.getvalue(), "")
 
+    def test_unsupported_caption_mode_fails_before_inference(self):
+        with self.assertRaises(ConfigError):
+            self.prepare("brief")
+
     def test_archive(self):
-        plan = self.prepare()
+        self.check_archive(None, "Describe this image.", "A street.")
+
+    def test_short_caption_archive(self):
+        self.check_archive(
+            "short", SHORT_PROMPT, "A yellow bus passes a small shop on the street."
+        )
+
+    def check_archive(self, mode, prompt, caption):
+        plan = self.prepare(mode)
+        if mode is not None:
+            params = plan["resolved"]["specs"]["evaluation"]["parameters"]
+            self.assertEqual(params["caption_mode"], mode)
         self.assertEqual(backend_task_inputs(plan)["thinking_mode"], "disabled")
         controller = self.app.orchestrator()
         reply = {
             "model": "mock",
             "usage": {"prompt_tokens": 1024, "completion_tokens": 3},
-            "choices": [{"finish_reason": "stop", "message": {"content": "A street."}}],
+            "choices": [{"finish_reason": "stop", "message": {"content": caption}}],
         }
         with (
             patch(
@@ -154,19 +172,31 @@ class CaptionPipelineTests(unittest.TestCase):
         self.assertEqual(product.result()["metadata"]["scorer_version"], "test-scorer")
         self.assertEqual(product.metrics.summary()["CIDEr"]["value"], 25)
         self.assertTrue(product.result()["metadata"]["quality_gate"]["passed"])
-        self.assertEqual(
-            json.loads((root / "samples/captions.jsonl").read_text())["image_id"], 1
-        )
-        self.assertEqual(
-            json.loads((root / "raw/framework_result.json").read_text())["native"][
-                "CIDEr"
-            ],
-            0.25,
-        )
+        metadata = product.result()["metadata"]
+        self.assertEqual(metadata["caption_mode"], mode or "native")
+        lengths = metadata["caption_lengths"]
+        self.assertEqual(lengths["samples"], 1)
+        self.assertEqual(lengths["median_words"], len(caption.split()))
+        self.assertEqual(lengths["in_range"], int(mode == "short"))
+        sample = json.loads((root / "samples/captions.jsonl").read_text())
+        self.assertEqual(sample["image_id"], 1)
+        self.assertEqual(sample["caption"], caption)
+        raw = json.loads((root / "raw/framework_result.json").read_text())
+        self.assertEqual(raw["native"]["CIDEr"], 0.25)
+        self.assertEqual(raw["protocol"]["prompt"], prompt)
+        if mode is None:
+            self.assertNotIn("caption_mode", raw["protocol"])
+        else:
+            self.assertEqual(raw["protocol"]["caption_mode"], mode)
         transport.assert_called_once()
         payload = transport.call_args.kwargs["payload"]
         self.assertIs(payload["chat_template_kwargs"]["enable_thinking"], False)
+        content = payload["messages"][0]["content"]
+        self.assertEqual(content[1]["text"], prompt)
+        self.assertEqual(sample["prompt"], content[1]["text"])
+        self.assertEqual(sample["order"], [part["type"] for part in content])
+        self.assertEqual(sample["order"], ["image_url", "text"])
         self.assertEqual(
-            payload["messages"][0]["content"][1]["text"], "Describe this image."
+            sample["parameters"], {k: v for k, v in payload.items() if k != "messages"}
         )
         self.assertEqual(score.call_count, 2)

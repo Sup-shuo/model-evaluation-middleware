@@ -48,6 +48,32 @@ Each row carries an integer `image_id`, the matching COCO val2014
 array of objects with a `caption` string. The prepared manifest determines
 the selection and order. Keep the original split and references fixed.
 
+## Choose a caption mode
+
+The default `native` mode uses the benchmark prompt, which is
+`Describe this image.` in the supplied preset. To request a short caption,
+set the evaluator parameters in the Evaluation file.
+
+```yaml
+evaluator:
+  profile: caption
+  parameters:
+    caption_mode: short
+```
+
+The short prompt is “Write one short English sentence of 10 to 15 words
+describing the main action and objects in this image. Output only the sentence.”
+Both modes use the same chat template, image-first order, sampling settings,
+output budget and reference captions. The evaluator scores each complete
+response, including responses outside the requested length range. It records
+the actual prompt and message order in each sample.
+
+The canonical result includes `metadata.caption_mode` and
+`metadata.caption_lengths`. The latter reports `samples`, `median_words` and
+`in_range` (the count with 10 through 15 whitespace-separated words).
+Word counts are diagnostic. The two modes have distinct protocol fingerprints.
+Run each mode separately and compare platforms within the same mode.
+
 ## Plan and verify
 
 An Evaluation can use an inline model or a model catalog entry. Replace the
@@ -77,7 +103,7 @@ split. Before inference the evaluator checks Java availability, scorer
 imports, the tokenizer jar, and decoding of the first and last image.
 
 The [benchmark preset](../model_evaluation/presets/benchmarks/coco_karpathy_test.yaml)
-fixes the prompt, sampling and token budget. The runner sends one request at
+fixes the native prompt, sampling and token budget. The runner sends one request at
 a time and stores a caption, image identifier, input byte count, generation
 parameters, token usage and stop reason for each image. It reopens the JSONL
 and scores again. The raw result retains native CIDEr, BLEU-4 and ROUGE-L.

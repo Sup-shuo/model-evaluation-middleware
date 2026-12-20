@@ -5,6 +5,7 @@
   "additionalProperties": false,
   "properties": {
     "thinking_mode": {"const": "disabled"},
+    "caption_mode": {"enum": ["native", "short"]},
     "scorer_root": {"type":"string","pattern":"^/"},
     "java_home": {"type":"string","pattern":"^/"}
   }

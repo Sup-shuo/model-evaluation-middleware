@@ -236,6 +236,7 @@ class CampaignTests(unittest.TestCase):
             ("deployment", "seed", 1, "backend.seed"),
             ("deployment", "extra_args", ["--some-option"], "backend.extra_args"),
             ("evaluation", "thinking_mode", "enabled", "evaluator.thinking_mode"),
+            ("evaluation", "caption_mode", "short", "evaluator.caption_mode"),
             ("dataset", "files", ["another.json"], "dataset.files"),
         ):
             with self.subTest(label=label):

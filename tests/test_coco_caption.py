@@ -1,9 +1,13 @@
 """No model, network, Java, image or scorer installation required."""
 
+import copy
 import json
+import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
+from types import ModuleType
 from unittest.mock import patch
 
 import yaml
@@ -12,7 +16,13 @@ from model_evaluation import package_root
 from model_evaluation.adapters.binding.coco_caption import impl as binding
 from model_evaluation.adapters.evaluator.coco_caption import impl, runner
 from model_evaluation.core.app import Application
-from model_evaluation.sdk.coco_caption import METRICS, audit_predictions, read_manifest
+from model_evaluation.sdk.coco_caption import (
+    METRICS,
+    SHORT_PROMPT,
+    audit_predictions,
+    caption_lengths,
+    read_manifest,
+)
 from model_evaluation.sdk.runtime import AdapterError
 
 
@@ -34,6 +44,87 @@ class CaptionTests(unittest.TestCase):
             },
         }
         self.params = dict(self.b["protocol"]["generation"], model="mock")
+
+    def test_caption_mode_separates_protocols_without_changing_native(self):
+        original = copy.deepcopy(self.b)
+        inputs = {
+            "benchmark": self.b,
+            "dataset_artifact": {"revision": "test"},
+            "evaluation": self.e,
+        }
+        default = binding.fingerprint(inputs, {})
+        params = self.e["parameters"]
+        with patch.dict(params, caption_mode="native"):
+            binding.requirements(inputs, {})
+            self.assertEqual(binding.fingerprint(inputs, {}), default)
+        with patch.dict(params, caption_mode="short"):
+            binding.requirements(inputs, {})
+            self.assertNotEqual(binding.fingerprint(inputs, {}), default)
+        for mode in ("", "brief", None, True):
+            with (
+                self.subTest(mode=mode),
+                patch.dict(params, caption_mode=mode),
+                self.assertRaises(AdapterError),
+            ):
+                binding.requirements(inputs, {})
+        with (
+            patch.dict(self.b["protocol"], caption_mode="short"),
+            self.assertRaises(AdapterError),
+        ):
+            binding.requirements(inputs, {})
+        self.assertEqual(self.b, original)
+        self.assertEqual(binding.fingerprint(inputs, {}), default)
+
+    def test_lengths_include_both_limits_and_retain_outliers(self):
+        records = [{"caption": "  ".join(["word"] * n)} for n in (16, 9, 10, 15)]
+        self.assertEqual(
+            caption_lengths(records),
+            {"samples": 4, "median_words": 12.5, "in_range": 2},
+        )
+
+    def test_dependencies_require_tokenizer_class_in_jar(self):
+        jar = self.root / "tokenizer.jar"
+        ptb = ModuleType("pycocoevalcap.tokenizer.ptbtokenizer")
+        ptb.__file__ = str(self.root / "ptbtokenizer.py")
+        ptb.STANFORD_CORENLP_3_4_1_JAR = jar.name
+        with (
+            patch("shutil.which", return_value="java"),
+            patch.object(runner, "version", return_value="test-scorer"),
+            patch("importlib.import_module", return_value=ptb),
+        ):
+            with zipfile.ZipFile(jar, "w") as archive:
+                archive.writestr("readme", "test")
+            with self.assertRaises(KeyError):
+                runner.dependencies()
+            with zipfile.ZipFile(jar, "a") as archive:
+                archive.writestr("edu/stanford/nlp/process/PTBTokenizer.class", b"test")
+            self.assertEqual(runner.dependencies(), "test-scorer")
+
+    def test_tokenizer_workspace_restores_module_after_failure(self):
+        package = ModuleType("pycocoevalcap.tokenizer")
+        ptb = ModuleType("pycocoevalcap.tokenizer.ptbtokenizer")
+        package.ptbtokenizer = ptb
+        source = self.root / "scorer"
+        source.mkdir()
+        jar = source / "tokenizer.jar"
+        jar.touch()
+        original = str(source / "ptbtokenizer.py")
+        ptb.__file__ = original
+        ptb.STANFORD_CORENLP_3_4_1_JAR = jar.name
+        scratch = self.root / "output"
+        scratch.mkdir()
+        with (
+            patch.dict(sys.modules, {package.__name__: package, ptb.__name__: ptb}),
+            patch.object(Path, "symlink_to", side_effect=AssertionError("symlink")),
+            self.assertRaisesRegex(RuntimeError, "scoring failed"),
+            runner.tokenizer_workspace(scratch),
+        ):
+            self.assertEqual(Path(ptb.STANFORD_CORENLP_3_4_1_JAR), jar)
+            self.assertTrue(Path(ptb.__file__).parent.is_relative_to(scratch))
+            raise RuntimeError("scoring failed")
+        self.assertEqual(ptb.__file__, original)
+        self.assertEqual(ptb.STANFORD_CORENLP_3_4_1_JAR, jar.name)
+        self.assertEqual(list(scratch.iterdir()), [])
 
     def test_planner_resolves_machine_inputs_and_rejects_wrong_evaluator(self):
         mock = package_root() / "examples/mock"
@@ -101,6 +192,7 @@ class CaptionTests(unittest.TestCase):
         task = binding.build_task(inputs, {})
         self.app.schemas.validate("framework_task_artifact", task)
         self.assertEqual(task["metadata"]["limit"], 1)
+        self.assertEqual(task["metadata"]["protocol"], self.b["protocol"])
         plan = impl.plan_evaluate(
             {
                 "task": task,
@@ -142,6 +234,7 @@ class CaptionTests(unittest.TestCase):
         }
         result = impl.normalize(request, {})
         self.app.schemas.validate("canonical_result", result)
+        self.assertEqual(result["metadata"]["caption_mode"], "native")
         self.assertEqual(result["metrics"]["CIDEr"]["value"], 25)
         self.assertEqual(
             result["breakdowns"]["summary"]["native_metrics"]["CIDEr"]["value"], 0.25
@@ -149,6 +242,48 @@ class CaptionTests(unittest.TestCase):
         samples.write_text(json.dumps(dict(record, image_id=2)))
         with self.assertRaises(AdapterError):
             impl.normalize(request, {})
+
+        with patch.dict(inputs["evaluation"]["parameters"], caption_mode="short"):
+            short = binding.build_task(inputs, {})
+            self.assertEqual(
+                short["protocol_fingerprint"],
+                binding.fingerprint(inputs, {})["protocol_fingerprint"],
+            )
+        self.assertNotEqual(short["protocol_fingerprint"], task["protocol_fingerprint"])
+        protocol = short["metadata"]["protocol"]
+        self.assertEqual(
+            protocol,
+            dict(
+                task["metadata"]["protocol"], caption_mode="short", prompt=SHORT_PROMPT
+            ),
+        )
+        request["task"] = short
+        evidence = dict(record, prompt=SHORT_PROMPT, order=["image_url", "text"])
+        samples.write_text(json.dumps(evidence))
+        with self.assertRaises(AdapterError):
+            impl.normalize(request, {})  # A native score report cannot be relabeled.
+        (self.root / "scores.json").write_text(json.dumps(dict(raw, protocol=protocol)))
+        self.assertEqual(
+            impl.normalize(request, {})["metadata"]["caption_mode"], "short"
+        )
+        for key, wrong in (
+            ("prompt", self.b["protocol"]["prompt"]),
+            ("order", ["text", "image_url"]),
+        ):
+            for missing in (True, False):
+                altered = dict(evidence)
+                if missing:
+                    del altered[key]
+                else:
+                    altered[key] = wrong
+                samples.write_text(json.dumps(altered))
+                with (
+                    self.subTest(field=key, missing=missing),
+                    self.assertRaises(AdapterError) as caught,
+                ):
+                    impl.normalize(request, {})
+                self.assertEqual(caught.exception.code, "RESULT_INVALID")
+
         rows[0]["location"] = "../" + rows[0]["file_name"]
         manifest.write_text(json.dumps(data))
         with self.assertRaises(ValueError):
@@ -172,6 +307,10 @@ class CaptionTests(unittest.TestCase):
                 ["image_url", "text"],
             )
             self.assertIs(body["chat_template_kwargs"]["enable_thinking"], False)
+            self.assertEqual(
+                record["prompt"], body["messages"][0]["content"][1]["text"]
+            )
+            self.assertEqual(record["order"], ["image_url", "text"])
         record["image_id"] = 1
         rows = [{"image_id": 1, "image_bytes": 4}]
         for change in ({"stop": "length"}, {"caption": "looping phrase " * 4}):
