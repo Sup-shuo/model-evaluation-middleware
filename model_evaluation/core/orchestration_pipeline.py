@@ -13,6 +13,7 @@ from model_evaluation.core.errors import (
 )
 from model_evaluation.core.evaluation_pipeline import evaluate_and_publish
 from model_evaluation.core.files import atomic_json
+from model_evaluation.core.placement import recheck_placement
 from model_evaluation.core.run_lifecycle import RunContext
 
 
@@ -245,6 +246,9 @@ def preflight_evaluator(orchestrator, context: RunContext) -> None:
 
 
 def _check_device_memory(orchestrator, context: RunContext) -> None:
+    if "placement" in context.plan["run_spec"].get("overrides", {}):
+        recheck_placement(orchestrator, context)
+        return
     utilization = (context.deployment.get("parameters") or {}).get(
         "gpu_memory_utilization"
     )
@@ -295,6 +299,8 @@ def start_service(orchestrator, context: RunContext) -> None:
     deployment = context.deployment
     backend = orchestrator.registry.get("backend", deployment["backend"]["adapter"])
     adapter_context = {"workspace": str(context.run_dir), "offline": context.offline}
+    if "placement" in context.plan["run_spec"].get("overrides", {}):
+        adapter_context["placement"] = True
     if orchestrator.pm.parallel_cache_root is not None:
         adapter_context["parallel_cache_root"] = str(
             orchestrator.pm.parallel_cache_root

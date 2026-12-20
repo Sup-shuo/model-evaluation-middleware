@@ -124,7 +124,11 @@ def effective_max_model_len(params, model):
     return int(params.get("max_model_len", model.get("context_length", 4096)))
 
 
-def _extra(params, dp, *, parallel=False):
+def _extra(params, dp, *, parallel=False, placement=False):
+    if placement and dp != 1:
+        raise AdapterError(
+            "CONFIG_CONFLICT", "device placement requires a single replica"
+        )
     extra = params.get("extra_args") or []
     if not isinstance(extra, list) or not all(isinstance(x, str) and x for x in extra):
         raise AdapterError(
@@ -154,10 +158,12 @@ def _extra(params, dp, *, parallel=False):
         long_flags += ("--config-format", "--tokenizer-mode")
     # vLLM's -dp family also covers rank, backend, local size and LB modes.
     short_flags = ("-tp", "-dp", "-pp")
-    if dp > 1 or parallel:
+    if placement:
+        long_flags += ("--kv-cache-memory-bytes", "--num-gpu-blocks-override")
+    if dp > 1 or parallel or placement:
         long_flags += _INTERNAL_DP_TOPOLOGY_FLAGS
         short_flags += ("-pcp", "-n", "-r", "-asc")
-    if parallel:
+    if parallel or placement:
         long_flags += ("--host", "--port", "--grpc-port", "--download-dir", "--config")
     remaining = iter(extra)
     passthrough = []
@@ -310,7 +316,7 @@ def requirements(i, c):
                 "DEPENDENCY_MISSING", f"tokenizer path unavailable: {tok}"
             )
         dp = _data_parallel_size(params)
-        _extra(params, dp)
+        _extra(params, dp, placement=bool(c.get("placement")))
         tp = int(params.get("tensor_parallel_size", 1))
         if tp < 1:
             raise AdapterError("CONFIG_INVALID", "tensor_parallel_size must be >= 1")
@@ -453,7 +459,10 @@ def plan_start(i, c):
     if chat_template:
         argv += ["--chat-template", str(chat_template)]
     extra_args, load_format, _ = _extra(
-        params, dp, parallel=bool(c.get("parallel_cache_root"))
+        params,
+        dp,
+        parallel=bool(c.get("parallel_cache_root")),
+        placement=bool(c.get("placement")),
     )
     diagnostics = rendering(i, c, tokenizer)
     facts = diagnostics["facts"]
@@ -574,7 +583,10 @@ def plan_preflight(i, c):
         )
     dp = _data_parallel_size(params)
     _, load_format, batch_tokens = _extra(
-        params, dp, parallel=bool(c.get("parallel_cache_root"))
+        params,
+        dp,
+        parallel=bool(c.get("parallel_cache_root")),
+        placement=bool(c.get("placement")),
     )
     model_tokenizer = model.get("tokenizer") or {}
     tokenizer_ref = (

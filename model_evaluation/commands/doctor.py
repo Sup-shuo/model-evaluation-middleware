@@ -127,7 +127,11 @@ def _backend_check(
     warnings: list = []
     backend = app.registry.get("backend", deployment["backend"]["adapter"])
     try:
-        offline = bool((child["run_spec"].get("overrides") or {}).get("offline", False))
+        overrides = child["run_spec"].get("overrides") or {}
+        offline = bool(overrides.get("offline", False))
+        adapter_context = {"doctor": True, "offline": offline}
+        if "placement" in overrides:
+            adapter_context["placement"] = True
         operations = backend.identity.manifest.get("operations") or []
         if "plan_preflight" in operations:
             planned = backend.invoke(
@@ -139,7 +143,7 @@ def _backend_check(
                     "platform": resolved_platform,
                     "network_policy": "offline" if offline else "online",
                 },
-                context={"doctor": True, "offline": offline, "preflight": True},
+                context={**adapter_context, "preflight": True},
                 timeout=5,
             )
             report = orchestrator.run_backend_preflight(
@@ -164,7 +168,7 @@ def _backend_check(
                 "log_path": str(Path(cache_root) / "doctor-backend.log"),
                 "network_policy": "offline" if offline else "online",
             },
-            context={"doctor": True, "offline": offline},
+            context=adapter_context,
             timeout=5,
         )
         probe = copy.deepcopy(start["dependency_probe"])

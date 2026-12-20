@@ -36,6 +36,10 @@
       "tensor_parallel_size": 1,
       "shutdown_timeout_seconds": 15.0
     },
+    "placement_parameters": {
+      "width": "tensor_parallel_size",
+      "fraction": "gpu_memory_utilization"
+    },
     "derived_parameters": {
       "tensor_parallel_size": {
         "minimum": 1,
@@ -64,5 +68,5 @@
     "parameters_schema": "user_parameters.schema.json",
     "schema_version": "1.0"
   },
-  "version": "1.7.0"
+  "version": "1.8.0"
 }

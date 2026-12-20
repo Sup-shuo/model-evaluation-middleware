@@ -23,8 +23,10 @@ from model_evaluation.core.execution_plan import (
 )
 from model_evaluation.core.identifiers import stable_id
 from model_evaluation.core.parallel_execution import BACKEND_CACHE_SOURCE
+from model_evaluation.core.placement import select_placement
 from model_evaluation.core.provenance import assess_model_provenance
 from model_evaluation.core.registry.adapter_registry import AdapterRegistry
+from model_evaluation.core.resources import ResourceManager
 from model_evaluation.core.schema.validator import SchemaStore
 from model_evaluation.core.task_matching import task_match, task_problem
 
@@ -37,11 +39,13 @@ class Planner:
         schemas: SchemaStore,
         specs: SpecRepository,
         registry: AdapterRegistry,
+        resources: ResourceManager | None = None,
     ):
         self.project_root = Path(project_root).resolve()
         self.schemas = schemas
         self.specs = specs
         self.registry = registry
+        self.resources = resources
 
     def build(self, run_spec: dict, *, cache: dict | None = None) -> dict:
         validate_run_overrides(run_spec)
@@ -70,6 +74,15 @@ class Planner:
             platform,
             overrides.get("deployment"),
         )
+        placement_vendor = None
+        if "placement" in overrides:
+            placement_vendor = select_placement(
+                self,
+                overrides,
+                source_bundle["platform"],
+                platform,
+                effective_deployment,
+            )
         bundle["deployment"] = effective_deployment
         effective_evaluation, evaluation_resolution = resolve_evaluation_profile(
             source_bundle["evaluation"], platform
@@ -222,7 +235,7 @@ class Planner:
             clients["backend"],
             "requirements",
             {"model": model, "deployment": deployment},
-            context=ctx,
+            context={**ctx, "placement": True} if placement_vendor else ctx,
             timeout=3,
         )
         resolved["backend_requirements"] = backend_reqs
@@ -239,6 +252,12 @@ class Planner:
                 context=ctx,
                 timeout=3,
             )
+            if placement_vendor and (
+                device["vendor"] != placement_vendor
+                or [row["id"] for row in device["devices"]]
+                != platform["device"]["devices"]
+            ):
+                raise ConfigError("device probe disagrees with placement")
             visibility = invoke_cached(
                 clients["device"],
                 "visibility",

@@ -111,8 +111,8 @@ With managed vLLM, each child needs at least `TP × DP` selected devices. Set
 both sizes explicitly when enabling DP: an omitted TP still derives from the
 assigned count when a device list is configured. DP defaults to 1, so the
 legacy model in the example keeps its existing TP behavior. A count larger
-than the pool fails during validation. If `device_count` is omitted, the model
-keeps the entire selected pool.
+than the pool fails during validation. Without `device_count` or `placement`, the
+model keeps the entire selected pool.
 
 `eval-manager run --system-config <system> --evaluation-config <evaluation>`
 executes the child runs serially, so they may reuse the same devices. Each child
@@ -124,6 +124,50 @@ For a one-off run, top-level `resources.devices` must contain only devices
 from the selected System pool; it may select a subset and define their order
 before per-model counts are applied. Physical device IDs stay out
 of reusable Model catalog files.
+
+## Memory-aware placement
+
+For a managed vLLM deployment, declare an explicit System device pool and
+enable placement on individual Evaluation entries. Limit the pool to devices
+approved for sharing. Exclude devices reserved for other queues. The fractions
+below are illustrative and depend on the checkpoint, context and concurrency.
+
+```yaml
+models:
+  - id: example-vision-model
+    resources:
+      placement:
+        single_fraction: 0.70
+        dual_fraction: 0.40
+        required_link: HCCS
+        reserve_mib: 8192
+```
+
+- Each fraction is a share of **one card's total memory**. Each card must have
+  at least `ceil(total_mib × fraction) + reserve_mib` free. The reserve defaults
+  to 8192 MiB. Only specify a dual budget for a model tested with TP2.
+  Omit both `dual_fraction` and `required_link` for single-card placement.
+- Core samples the pool twice, three seconds apart. A candidate needs good
+  health, zero compute utilization and enough free memory in both readings.
+  Existing allocations may remain. The planner skips leased devices, prefers
+  a single card, then considers equal-capacity pairs linked in both directions.
+  It ranks each width by the smallest remaining headroom across cards and
+  readings. Ties follow pool order.
+- Ascend supports a single card or an HCCS pair. Cambricon MLU supports a
+  single card with physical memory counters from `cnmon`. Missing evidence
+  disqualifies a device. Use fixed selection for adapters without these facts.
+- Placement controls `tensor_parallel_size` and `gpu_memory_utilization`.
+  Remove explicit values for both from System, Model and Evaluation. Use one
+  data-parallel replica. Placement and `device_count` are mutually exclusive.
+
+Run `eval-manager plan` to inspect the selected devices, resource claims and
+effective deployment. The plan freezes that selection. All framework device
+and port leases remain exclusive. Immediately before launch, the executor
+repeats both observations under lease and records them in
+`config/placement.json`. If a card becomes busy, replan when the
+pool is available. The framework never retries a partial run on another
+topology. An external allocation can still change after the last sample.
+Validate each width with a smoke run and report TP1 and TP2 separately.
 
 ## Temporary model override
 

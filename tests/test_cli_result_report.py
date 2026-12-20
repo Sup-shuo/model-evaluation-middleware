@@ -89,25 +89,26 @@ class CliResultReportTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
+            checked_plan = object()
+            bundle = SimpleNamespace(
+                results_root=Path(temp) / "results", cache_root=Path(temp) / "cache"
+            )
+            case = self
+
             class Executor:
                 def execute(self, plan):
+                    case.assertIs(plan, checked_plan)
                     return batch, {"success": 1, "failed": 0, "not_run": 0}
 
             class App:
-                def user_matrix_plan(self, *args, **kwargs):
-                    return object(), SimpleNamespace(
-                        results_root=Path(temp) / "results",
-                        cache_root=Path(temp) / "cache",
-                    )
-
                 def matrix_executor(self, **kwargs):
                     return Executor()
 
             output = io.StringIO()
             with (
                 patch(
-                    "model_evaluation.commands.evaluate.build_check_report",
-                    return_value={"ok": True},
+                    "model_evaluation.commands.evaluate.prepare_evaluation",
+                    return_value=({"ok": True}, checked_plan, bundle),
                 ),
                 patch(
                     "model_evaluation.commands.evaluate.write_run_report",

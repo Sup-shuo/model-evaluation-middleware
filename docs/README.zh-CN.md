@@ -134,7 +134,10 @@ config/
 ```
 
 一份 System 可以登记多个命名 Backend/Evaluator 环境。Evaluation 必须为每次运行显式选择
-Backend 与 Evaluator；System 硬件 profile 提供设备池，Evaluation 可以按模型指定设备数量。
+Backend 与 Evaluator。System 硬件 profile 提供设备池，Evaluation 可以按模型指定设备数量，
+也可以通过 [placement](configuration/evaluation.md#memory-aware-placement) 按显存余量选卡。
+托管 vLLM 优先选单卡。显式提供双卡预算后，Ascend 可回退到双向 HCCS 互联的两张卡，
+MLU 当前只支持单卡。已有显存分配可以保留，项目设备锁和端口锁仍然独占。
 未选环境不会启动。详见[选择与覆盖规则](configuration.md#selection-and-precedence)。
 
 ## 常用工作流

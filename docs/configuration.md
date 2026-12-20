@@ -60,7 +60,7 @@ conflicts, later entries take precedence:
 | Backend parameters | Adapter defaults → System `profiles.backend.<profile>.parameters` → Evaluation `backend.parameters` → selected Model `backends.<adapter>` → Evaluation `models[].overrides.backend` |
 | Evaluator parameters | Evaluator preset → System `profiles.evaluator.<profile>.parameters` → Evaluation `evaluator.parameters` |
 | Backend or Evaluator environment | System profile `environment` → Evaluation `environments.<role>` → Model `environments.<role>` → Evaluation `models[].overrides.environments.<role>` |
-| Device selection (managed Backend) | System `profiles.hardware.<profile>.devices` exposes the pool → Evaluation `resources.devices` can subset or reorder it → Evaluation `models[].resources.device_count` takes the first N devices from that selection |
+| Device selection (managed Backend) | System `profiles.hardware.<profile>.devices` exposes the pool → Evaluation `resources.devices` can subset or reorder it → Evaluation `models[].resources.device_count` takes the first N devices from that selection. [Memory-aware placement](configuration/evaluation.md#memory-aware-placement) can select one device or a compatible pair |
 
 Use `backend.parameters` for settings shared by the run; they do not replace an
 explicit Model loading requirement. If a specific Model needs to depart from

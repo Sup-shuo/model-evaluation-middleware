@@ -60,6 +60,7 @@ class Application:
             schemas=self.schemas,
             specs=self.specs,
             registry=self.registry,
+            resources=ResourceManager(self.host_runtime_root / "resources"),
         )
         self.matrix_schemas = MatrixSchemas(self.root / "schemas" / "user")
         self.matrices = MatrixRepository(

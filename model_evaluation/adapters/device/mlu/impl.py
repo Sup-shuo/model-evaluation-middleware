@@ -76,8 +76,132 @@ def visibility(i, c):
     }
 
 
+def _reading(value, unit=""):
+    match = re.fullmatch(r"([0-9]{1,12})\s*" + unit, value)
+    if not match:
+        raise ValueError
+    return int(match[1])
+
+
+def _utilization(load):
+    # A rounded average alone does not establish that every core is idle.
+    peak = max(
+        _reading(load[name], "%")
+        for name in ("MLU Average", "Tensor Average", "MLU Activity")
+    )
+    cores = 0
+    for name, value in load.items():
+        if group := re.fullmatch(r"MLU ([0-9]+)-([0-9]+)", name):
+            start, end = map(int, group.groups())
+            if start != cores or end < start or not value.endswith("%"):
+                raise ValueError
+            readings = [_reading(n.strip()) for n in value[:-1].split("%")]
+            if len(readings) != end - start + 1:
+                raise ValueError
+            peak = max(peak, *readings)
+            cores += len(readings)
+        elif name.startswith(("Image Codec ", "Video Decoder ")):
+            peak = max(peak, _reading(value, "%"))
+    busy = _reading(load["busy"])
+    if (
+        not cores
+        or cores != busy + _reading(load["idle"])
+        or peak > 100
+        or (peak == 0 and busy)
+    ):
+        raise ValueError
+    return peak
+
+
+def _measurement(block):
+    sections = {}
+    section = None
+    for line in block:
+        field, sep, value = line.strip().partition(":")
+        if not sep:
+            section = (
+                field
+                if field in ("Health State", "Utilization", "Physical Memory Usage")
+                else None
+            )
+            if section:
+                if section in sections:
+                    return {}
+                sections[section] = {}
+        elif section:
+            key = field.strip()
+            if key in sections[section]:
+                return {}
+            sections[section][key] = value.strip()
+
+    try:
+        health = sections["Health State"]
+        if health["Device"] != "Good" or health["Driver"] != "Running":
+            return {}
+        # Virtual and system memory expose similarly named counters. Only the
+        # physical Free reading already accounts for the driver's reservation.
+        memory = sections["Physical Memory Usage"]
+        total, used, reserved, free = (
+            _reading(memory[name], "MiB")
+            for name in ("Total", "Used", "Reserved", "Free")
+        )
+        if not total or total != used + reserved + free:
+            return {}
+        utilization = _utilization(sections["Utilization"])
+    except (KeyError, ValueError):
+        return {}
+    return {
+        "health": "OK",
+        "utilization_percent": utilization,
+        "total_memory_mb": total,
+        "used_memory_mb": used,
+        "free_memory_mb": free,
+        "memory_bytes": total * 1024**2,
+    }
+
+
+def _observations(raw):
+    cards = {}
+    for block in re.split(r"(?m)^Card[ \t]+", raw)[1:]:
+        ident, _, body = block.partition("\n")
+        ident = ident.strip()
+        if re.fullmatch(r"[0-9]+", ident):
+            cards[ident] = {} if ident in cards else _measurement(body.splitlines())
+    return cards
+
+
 def snapshot(i, c):
-    return {"vendor": "cambricon", "devices": probe(i, c)["devices"]}
+    devices = probe(i, c)["devices"]
+    ids = [row["id"] for row in devices]
+    if len(ids) != len(set(ids)):
+        raise AdapterError("CONFIG_INVALID", "Duplicate MLU device IDs")
+    executable = shutil.which("cnmon")
+    if not executable:
+        raise AdapterError("DEPENDENCY_MISSING", "cnmon not found")
+    try:
+        result = subprocess.run(
+            [executable, "info", "-c", ",".join(ids), "-m", "-u"],
+            capture_output=True,
+            text=True,
+            timeout=float(c.get("timeout_seconds", 5)),
+            check=True,
+        )
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        raise AdapterError(
+            "RESOURCE_UNAVAILABLE",
+            "MLU resource query failed or timed out",
+            retryable=True,
+        ) from None
+    cards = _observations(result.stdout)
+    if not cards.keys() & set(ids):
+        raise AdapterError(
+            "RESOURCE_UNAVAILABLE", "Missing MLU device table", retryable=True
+        )
+    for device in devices:
+        # cnmon reorders cards. Its topology matrix alone cannot certify that
+        # the physical ports serving a particular pair are operational.
+        device.update(cards.get(device["id"], {}), links={})
+    return {"vendor": "cambricon", "devices": devices}
 
 
 OPERATIONS = {"probe": probe, "visibility": visibility, "snapshot": snapshot}

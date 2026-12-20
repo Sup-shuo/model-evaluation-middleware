@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Added opt-in memory-aware device selection for managed vLLM. Ascend can
+  use one device or an HCCS pair. MLU supports a single device. The executor
+  rechecks the frozen selection under exclusive device and port leases.
+
 ## 4.1.0-rc5
 
 - Added the MMStar image-and-text benchmark through the EvalScope binding,

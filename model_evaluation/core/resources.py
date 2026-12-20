@@ -62,6 +62,18 @@ class ResourceManager:
             exclusive=bool(claim.get("exclusive", True)),
         )
 
+    def device_claimed(self, vendor: str, device: str) -> bool:
+        """Read-only planning hint. Execution must still acquire all leases."""
+        path = self._lease_for({"kind": "device", "id": f"{vendor}:{device}"}).path
+        try:
+            with path.open("rb") as handle:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except FileNotFoundError:
+            return False
+        except BlockingIOError:
+            return True
+        return False
+
     @staticmethod
     def check_port(host: str, port: int) -> None:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:

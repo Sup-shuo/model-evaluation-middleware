@@ -94,6 +94,15 @@
         "default_parameters": {
           "type": "object"
         },
+        "placement_parameters": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["width", "fraction"],
+          "properties": {
+            "width": {"type": "string", "minLength": 1},
+            "fraction": {"type": "string", "minLength": 1}
+          }
+        },
         "derived_parameters": {
           "type": "object",
           "additionalProperties": {

@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from model_evaluation.commands.render import render_check, render_explanation
-from model_evaluation.commands.workflow import build_check_report
+from model_evaluation.commands.workflow import prepare_evaluation
 from model_evaluation.core.errors import ResultProductError
 from model_evaluation.core.serialization import json_loads_strict
 from model_evaluation.result_report import write_run_report
@@ -93,7 +93,7 @@ def run_automatic_evaluation(
 ) -> int:
     """Preflight and execute the existing managed evaluation workflow."""
 
-    check = build_check_report(
+    check, plan, bundle = prepare_evaluation(
         app,
         system_config=system_config,
         evaluation_config=evaluation_config,
@@ -124,11 +124,6 @@ def run_automatic_evaluation(
         print(render_check(check), end="")
         print("Preflight passed. Starting the managed evaluation workflow...")
 
-    plan, bundle = app.user_matrix_plan(
-        system_config,
-        evaluation_config,
-        smoke=smoke,
-    )
     executor = app.matrix_executor(
         results_root=results_root or bundle.results_root,
         cache_root=cache_root or bundle.cache_root,

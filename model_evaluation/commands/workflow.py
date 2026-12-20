@@ -136,13 +136,14 @@ def _explanations(report: dict) -> list[dict]:
     return explanations
 
 
-def build_check_report(
+def prepare_evaluation(
     app,
     *,
     system_config: str | None,
     evaluation_config: str | None,
     smoke: bool = False,
-) -> dict:
+) -> tuple[dict, dict | None, object | None]:
+    """Return the diagnostic report and its exact plan and bundle for execution."""
     report = {
         "schema_version": "1.0",
         "ok": False,
@@ -174,7 +175,7 @@ def build_check_report(
         report["phases"]["validation"] = {"status": "failed", "error": _error(exc)}
         report["explanations"] = _explanations(report)
         app.schemas.validate("diagnostic_report", report)
-        return report
+        return report, None, None
 
     try:
         plan = app.build_user_matrix_plan(bundle)
@@ -192,7 +193,7 @@ def build_check_report(
         report["phases"]["planning"] = {"status": "failed", "error": _error(exc)}
         report["explanations"] = _explanations(report)
         app.schemas.validate("diagnostic_report", report)
-        return report
+        return report, None, None
 
     try:
         doctor = build_doctor_report(app, plan=plan, bundle=bundle)
@@ -236,7 +237,17 @@ def build_check_report(
     report["explanations"] = _explanations(report)
     redacted = redact_diagnostic(report, [])
     app.schemas.validate("diagnostic_report", redacted)
-    return redacted
+    return redacted, plan, bundle
+
+
+def build_check_report(app, *, system_config, evaluation_config, smoke=False) -> dict:
+    report, _, _ = prepare_evaluation(
+        app,
+        system_config=system_config,
+        evaluation_config=evaluation_config,
+        smoke=smoke,
+    )
+    return report
 
 
 def run_check(

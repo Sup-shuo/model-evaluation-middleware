@@ -202,8 +202,9 @@
     "modelResources": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["device_count"],
+      "oneOf": [{"required": ["device_count"]}, {"required": ["placement"]}],
       "properties": {
+        "placement": {"$ref": "../device_placement.schema.json"},
         "device_count": {"type": "integer", "minimum": 1}
       }
     },

@@ -9,6 +9,7 @@ _ALLOWED_RUN_OVERRIDES = {
     "dataset_timeout_seconds",
     "deployment",
     "platform",
+    "placement",
 }
 
 

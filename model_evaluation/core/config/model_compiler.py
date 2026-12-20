@@ -10,6 +10,7 @@ from model_evaluation.core.config.adapter_config import (
 )
 from model_evaluation.core.config.merge import deep_merge
 from model_evaluation.core.errors import ConfigError
+from model_evaluation.core.placement import placement_keys
 
 
 @dataclass(frozen=True)
@@ -202,6 +203,22 @@ def compile_models(
         )
         if run_resources:
             patch["platform"] = {"device": {"devices": selected_devices}}
+        if "placement" in run_resources:
+            if mode != "managed" or not selected_devices:
+                raise ConfigError(
+                    "placement requires a managed backend and an explicit device pool"
+                )
+            keys = placement_keys(backend_client)
+            explicit = (
+                backend_profile_parameters | backend_run_parameters | model_parameters
+            )
+            if set(keys).intersection(explicit):
+                raise ConfigError(
+                    f"placement owns backend parameters {keys}, remove explicit values"
+                )
+            patch["placement"] = run_resources["placement"]
+            # Width is unknown until the planner samples the authorized pool.
+            selected_devices = None
         parameters = _derived_backend_parameters(
             backend_client,
             profile_parameters=backend_profile_parameters,

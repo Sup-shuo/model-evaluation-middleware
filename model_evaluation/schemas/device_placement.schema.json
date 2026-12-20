@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "device_placement.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["single_fraction"],
+  "properties": {
+    "single_fraction": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
+    "dual_fraction": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
+    "required_link": {"type": "string", "pattern": "^[A-Za-z0-9_-]+$"},
+    "reserve_mib": {"type": "integer", "minimum": 1, "default": 8192}
+  },
+  "dependentRequired": {
+    "dual_fraction": ["required_link"],
+    "required_link": ["dual_fraction"]
+  }
+}

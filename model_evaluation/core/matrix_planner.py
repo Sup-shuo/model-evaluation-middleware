@@ -92,6 +92,7 @@ class MatrixPlanner:
             schemas=self.app.schemas,
             specs=specs,
             registry=self.app.registry,
+            resources=self.app.planner.resources,
         )
 
     def expand(self, spec: dict) -> list[dict]:
