@@ -1,0 +1,11 @@
+schema_version: "1.0"
+targets:
+  nvidia:
+    system: ../config/systems/nvidia.yaml
+    evaluation: ../config/evaluations/full_bbh.yaml
+  metax:
+    system: ../config/systems/metax.yaml
+    evaluation: ../config/evaluations/full_bbh.yaml
+  mock:
+    system: ../model_evaluation/examples/mock/system.yaml
+    evaluation: ../model_evaluation/examples/mock/evaluation.yaml

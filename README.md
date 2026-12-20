@@ -15,6 +15,9 @@ consistent result product.
 |---|---|
 | Install the project and finish a first real run | [Installation and first evaluation](docs/installation.md) |
 | Understand System, Model, and Evaluation files | [Configuration overview](docs/configuration.md) |
+| Match tasks and isolate diagnostics | [Task matching](docs/task-matching.md) |
+| Plan across machines | [Campaigns](docs/campaign.md) |
+| Run image captioning | [COCO Caption](docs/coco-caption.md) |
 | Find a command | [CLI reference](docs/cli-reference.md) |
 | Run local or scheduler-exported matrices | [Matrix execution lifecycle](docs/matrix-execution.md) |
 | List, validate, or migrate a configuration catalog | [Configuration management](docs/configuration/management.md) |
