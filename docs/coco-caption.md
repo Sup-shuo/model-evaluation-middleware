@@ -1,0 +1,88 @@
+# COCO Caption on the Karpathy test split
+
+The `coco_karpathy_test` benchmark uses the existing `local_files` provider,
+the `coco_caption` binding and evaluator, and a managed, unauthenticated
+OpenAI Chat Completions service. The backend owns service startup and cleanup.
+Use an image-capable model that accepts an image followed by a text prompt.
+
+## Install and configure
+
+Provide Pillow, pycocoevalcap with its Stanford PTB tokenizer jar, and Java
+in the evaluator environment. Pin their versions for comparisons. For a
+source installation, the optional evaluator parameters `scorer_root` and
+`java_home` take absolute directories containing the trusted package and
+the JRE respectively. A source tree without package metadata reports an
+unknown scorer version.
+
+Merge the following entries into a System that already defines a vLLM
+backend and a Python environment named `caption-python`.
+
+```yaml
+datasets:
+  coco_karpathy_test:
+    root: data/coco_karpathy_test
+profiles:
+  evaluator:
+    caption:
+      type: coco_caption
+      environment: caption-python
+```
+
+The dataset root is resolved against the project root. An absolute root
+can point to existing read-only storage. Add `snapshot_revision` beside
+`root` only when the dataset version is known. This is a declaration.
+The loader checks structure and image identity without hashing media.
+
+The root contains `manifest.json` with these fields.
+
+| Field | Meaning |
+|---|---|
+| `dataset` | `MS COCO 2014 Karpathy test` |
+| `image_store` | Image directory or ZIP path, absolute or relative to the manifest |
+| `image_store_is_zip` | Boolean |
+| `rows` | Ordered list of 5000 unique images and 25010 total reference captions |
+
+Each row carries an integer `image_id`, the matching COCO val2014
+`file_name`, relative `location` inside the store, `image_bytes`, optional
+`official_dimensions` as width and height, and a nonempty `references`
+array of objects with a `caption` string. The prepared manifest determines
+the selection and order. Keep the original split and references fixed.
+
+## Plan and verify
+
+An Evaluation can use an inline model or a model catalog entry. Replace the
+example release with the model registered in your deployment.
+
+```yaml
+schema_version: "1.3"
+models:
+  - id: captioner
+    source: {type: hf, ref: example/captioner}
+    capabilities:
+      source: declared
+      tasks: {image_captioning: supported}
+      modalities: [image, text]
+      output_types: [free_text]
+      recommended_benchmarks: [coco_karpathy_test]
+benchmarks: [coco_karpathy_test]
+backend: {profile: vllm}
+evaluator: {profile: caption}
+offline: true
+```
+
+Run the usual [plan and smoke workflow](matrix-execution.md) or use a
+[campaign](campaign.md). A smoke run uses one image and exercises the native
+scorer. Its CIDEr value has no comparative meaning. A full run uses the complete
+split. Before inference the evaluator checks Java availability, scorer
+imports, the tokenizer jar, and decoding of the first and last image.
+
+The [benchmark preset](../model_evaluation/presets/benchmarks/coco_karpathy_test.yaml)
+fixes the prompt, sampling and token budget. The runner sends one request at
+a time and stores a caption, image identifier, input byte count, generation
+parameters, token usage and stop reason for each image. It reopens the JSONL
+and scores again. The raw result retains native CIDEr, BLEU-4 and ROUGE-L.
+The canonical metrics are each multiplied by 100 and labeled as points.
+At most 1% of rows may stop at the length limit and at most 1% may have
+a repeated suffix. At least nine distinct captions are required on the
+full split. Failed quality gates exclude a run from the formal summary.
+This task has no multiple-choice parser or automatic relative-error threshold.

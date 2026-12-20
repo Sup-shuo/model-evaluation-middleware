@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "coco_caption.user_parameters.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "thinking_mode": {"const": "disabled"},
+    "scorer_root": {"type":"string","pattern":"^/"},
+    "java_home": {"type":"string","pattern":"^/"}
+  }
+}

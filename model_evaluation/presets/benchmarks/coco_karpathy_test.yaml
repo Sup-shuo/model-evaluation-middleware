@@ -1,0 +1,29 @@
+schema_version: "1.0"
+id: coco_karpathy_test
+dataset:
+  provider: local_files
+  revision: coco-2014-karpathy-test
+  parameters:
+    root: data/coco_karpathy_test
+    files: [manifest.json]
+task_requirements:
+  task: image_captioning
+  modalities: [image, text]
+  output_type: free_text
+  evaluators: [coco_caption]
+protocol:
+  task: image_captioning
+  split: test
+  inference: [generation]
+  prompt: Describe this image.
+  generation:
+    max_tokens: 1024
+    temperature: 0
+    top_p: 1
+    top_k: 1
+    seed: 42
+    chat_template_kwargs: {enable_thinking: false}
+metrics: [CIDEr, BLEU-4, ROUGE-L]
+bindings: {coco_caption: coco_caption}
+metadata:
+  input_modality: image_text

@@ -1,0 +1,6 @@
+schema_version: "1.1"
+id: coco_caption_current
+framework: {adapter: coco_caption}
+binding: {adapter: coco_caption}
+parameters: {thinking_mode: disabled}
+protocol: {id: coco_caption, version: 1, purpose: formal}
