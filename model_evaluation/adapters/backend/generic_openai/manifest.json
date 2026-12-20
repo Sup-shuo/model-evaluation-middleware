@@ -21,6 +21,7 @@
     "default_parameters": {
       "ready_timeout_seconds": 30
     },
+    "worker_local_parameters": ["ready_timeout_seconds"],
     "parameters_schema": "user_parameters.schema.json",
     "schema_version": "1.0"
   },

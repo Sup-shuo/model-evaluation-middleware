@@ -43,6 +43,18 @@
       "path_template": "{model.source.ref}",
       "requires_root": true
     },
+    "worker_local_parameters": [
+      "allow_cpu_offload",
+      "api_model_name",
+      "cache_root",
+      "dependency_probe_timeout_seconds",
+      "device",
+      "device_map",
+      "model_probe_timeout_seconds",
+      "port",
+      "ready_timeout_seconds",
+      "shutdown_timeout_seconds"
+    ],
     "parameters_schema": "user_parameters.schema.json",
     "schema_version": "1.0"
   },

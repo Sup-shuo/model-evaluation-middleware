@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from model_evaluation import package_root
 from model_evaluation.core.app import Application
+from model_evaluation.core.config.adapter_config import adapter_user_config
 from model_evaluation.core.config.documents import load_yaml_document
 from model_evaluation.core.dispatch_inputs import check_plan_inputs
 from model_evaluation.core.errors import ConfigError, ModelEvalError
@@ -64,61 +65,95 @@ def protocol_rows(matrix):
         if key in rows:
             raise ConfigError(f"ambiguous reference pairing for {key}")
         evaluation, dataset = specs["evaluation"], benchmark["dataset"]
-        backend = specs["deployment"].get("parameters", {})
-        # Installation directories are selected independently by each worker.
-        machine_keys = {
-            "lm_eval": {"tool_root"},
-            "evalscope": {"executable"},
-            "coco_caption": {"java_home", "scorer_root"},
-        }.get(evaluation["framework"]["adapter"], set())
+        deployment = specs["deployment"]
+        endpoint = deployment.get("endpoint", {})
+        location = deployment.get("model_location", {})
+        tokenizer_path = location.get("tokenizer_path")
+        model_path = location.get("local_path")
         rows[key] = {
-            "model.source": model["source"],
+            **{
+                "model." + field: model.get(field)
+                for field in (
+                    "source",
+                    "architecture",
+                    "provenance",
+                    "trust_remote_code",
+                    "format",
+                    "quantization",
+                    "context_length",
+                    "tokenizer",
+                    "chat_template",
+                )
+            },
+            **{
+                "model." + field: model.get("metadata", {}).get(field)
+                for field in ("derived_from", "transformation")
+            },
             "benchmark.protocol": benchmark["protocol"],
             "benchmark.metrics": benchmark["metrics"],
-            "dataset.provider": dataset["provider"],
+            "dataset": dataset["provider"],
             "dataset.revision": dataset.get("revision"),
             "dataset.snapshot": benchmark.get("metadata", {}).get(
                 "dataset_snapshot_revision"
             ),
-            "dataset.parameters": {
-                k: v for k, v in dataset.get("parameters", {}).items() if k != "root"
-            },
             "binding": child["resolved"]["binding_adapter"],
-            "evaluator": evaluation["framework"],
+            "backend": deployment["backend"]["adapter"],
+            "backend.management": deployment.get("management", {}).get("mode"),
+            "backend.independent_tokenizer": bool(
+                tokenizer_path
+                and (not model_path or Path(tokenizer_path) != Path(model_path))
+            ),
+            "endpoint.context_length": endpoint.get("context_length"),
+            "endpoint.model_id": endpoint.get("model_id"),
+            "endpoint.capabilities": endpoint.get("capabilities", {}),
+            "endpoint.local_tokenizer": bool(endpoint.get("tokenizer_path")),
+            "endpoint.tokenizer_services": [
+                name
+                for name in ("tokenizer_info_url", "tokenize_url", "detokenize_url")
+                if endpoint.get(name)
+            ],
+            "evaluator": evaluation["framework"]["adapter"],
             "protocol": evaluation.get("protocol"),
             "execution": evaluation.get("execution"),
-            **{
-                "evaluator." + k: v
-                for k, v in evaluation.get("parameters", {}).items()
-                if k not in machine_keys
-            },
-            **{
-                "backend." + k: backend.get(k)
-                for k in (
-                    "max_model_len",
-                    "generation_config",
-                    "thinking_mode",
-                    "chat_template_content_format",
-                )
+            "parameters": {
+                "dataset": dataset.get("parameters", {}),
+                "evaluator": evaluation.get("parameters", {}),
+                "backend": deployment.get("parameters", {}),
             },
         }
     return rows
 
 
-def check_reference(plan, reference):
+def _changed(left, right):
+    return {
+        k
+        for k in left.keys() | right.keys()
+        if k not in left or k not in right or left[k] != right[k]
+    }
+
+
+def check_reference(plan, reference, registry):
     current = protocol_rows(plan)
     if current.keys() != reference.keys():
         raise ConfigError("model and benchmark pairs differ from reference plan")
     for key, row in current.items():
         other = reference[key]
-        changed = sorted(
-            k
-            for k in row.keys() | other.keys()
-            if k not in row or k not in other or row[k] != other[k]
-        )
+        changed = _changed(row, other)
+        if "parameters" in changed:
+            changed.remove("parameters")
+            for kind, params in row["parameters"].items():
+                if row[kind] != other[kind]:
+                    continue  # Already a mismatch. Never resolve adapters from a saved plan.
+                delta = _changed(params, other["parameters"][kind])
+                if not delta:
+                    continue
+                config = adapter_user_config(registry.get(kind, row[kind]))
+                delta.difference_update(config.get("worker_local_parameters", []))
+                delta.discard(config.get("root_parameter"))
+                changed.update(f"{kind}.{name}" for name in delta)
         if changed:
             raise ConfigError(
-                f"{key}: settings differ from reference plan: {', '.join(changed)}"
+                f"{key}: settings differ from reference plan: {', '.join(sorted(changed))}"
             )
 
 
@@ -138,7 +173,7 @@ def freeze_campaign(
             plan, _ = app.user_matrix_plan(system, evaluation, smoke=smoke)
             verify_matrix_plan(plan, app=app)
             if reference is not None:
-                check_reference(plan, reference)
+                check_reference(plan, reference, app.registry)
             for child in plan["plans"]:
                 compat = child["compatibility"]
                 if compat["status"] == "incompatible":

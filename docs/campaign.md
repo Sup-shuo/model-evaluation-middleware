@@ -76,10 +76,42 @@ target with a verified MatrixPlan from the first worker. Use a reference that
 contains the same model and benchmark pairs, in any order. For example, compare
 a smoke plan with another smoke plan before scheduling full runs.
 
-The check compares model sources, benchmark protocols and metrics, declared
-dataset revisions and parameters, bindings, evaluator settings, execution
-limits, and backend context, generation and template options. It ignores
-worker-local dataset roots and installation paths for the built-in evaluators.
+The check compares model sources, declared parent weights and transformations,
+architectures, provenance policies, remote code settings, formats, quantization,
+context lengths, tokenizers and templates, benchmark protocols and metrics,
+declared dataset revisions, bindings, evaluator protocols, execution limits,
+and the selected dataset, evaluator and backend adapters. It checks management
+mode, endpoint model IDs, declared capabilities and context lengths, and
+whether a separate tokenizer or tokenization service is configured. Worker
+URLs and local tokenizer paths may differ. Verify actual tokenizer identity
+separately when using an override. Changing the inference engine or a
+parameter such as seed, precision or generation options fails the check. For a
+deliberate cross-engine experiment, plan the targets without a shared reference.
 A mismatch identifies the affected fields and prevents publication of the
 batch. Identical declarations can still lack evidence. Check the actual
 requests, model versions, data snapshots and quality gates after execution.
+
+### Declare machine-specific parameters
+
+The reference check compares all top-level dataset, evaluator and backend
+parameters by default. The current worker's registered adapter can mark its
+own installation or resource settings as local in the manifest. The
+`root_parameter` field already identifies an installation path. For example,
+a dataset adapter with a machine-specific mount can declare the following
+inside its manifest.
+
+```json
+{
+  "user_config": {
+    "schema_version": "1.0",
+    "parameters_schema": "user_parameters.schema.json",
+    "worker_local_parameters": ["mount"]
+  }
+}
+```
+
+Only `mount` is exempt in that example. A parameter named `root` still has to
+match unless the adapter identifies it as local. The built-in `local_files`
+adapter exempts its directory root while comparing the file list and integrity
+policy. Use this exemption only for fields that cannot change the experiment.
+All parameter values remain in the frozen plans.

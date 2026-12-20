@@ -15,6 +15,7 @@
     "dataset_artifact": "1.0"
   },
   "user_config": {
+    "worker_local_parameters": ["root"],
     "parameters_schema": "user_parameters.schema.json",
     "schema_version": "1.0"
   },

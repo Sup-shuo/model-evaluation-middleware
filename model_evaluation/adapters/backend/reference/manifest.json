@@ -25,6 +25,7 @@
       "ready_timeout_seconds": 5,
       "shutdown_timeout_seconds": 3
     },
+    "worker_local_parameters": ["port", "ready_timeout_seconds", "shutdown_timeout_seconds"],
     "parameters_schema": "user_parameters.schema.json",
     "schema_version": "1.0"
   },

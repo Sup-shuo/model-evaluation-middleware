@@ -21,6 +21,7 @@
   "version": "1.0.0",
   "user_config": {
     "schema_version": "1.0",
+    "worker_local_parameters": ["java_home", "scorer_root"],
     "parameters_schema": "user_parameters.schema.json",
     "root_required": false
   }

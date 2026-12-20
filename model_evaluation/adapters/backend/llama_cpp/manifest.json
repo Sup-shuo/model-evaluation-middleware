@@ -33,6 +33,14 @@
       "path_template": "{model.source.ref}",
       "requires_root": true
     },
+    "worker_local_parameters": [
+      "api_model_name",
+      "cwd",
+      "executable",
+      "port",
+      "ready_timeout_seconds",
+      "shutdown_timeout_seconds"
+    ],
     "parameters_schema": "user_parameters.schema.json",
     "schema_version": "1.0"
   },

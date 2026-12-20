@@ -1,5 +1,7 @@
+import copy
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -133,6 +135,14 @@ class CampaignTests(unittest.TestCase):
         ref = self.output / "plans/alpha.json"
         self.output = self.root / "aligned"
         args = ("--target", "beta", "--reference-plan", str(ref))
+        # The root parameter is already declared by the evaluator's manifest.
+        system_path = self.root / "beta.yaml"
+        system = json.loads(system_path.read_text())
+        system["profiles"]["evaluator"]["evaluation"]["root"] = str(self.root / "beta")
+        system["profiles"]["backend"]["chat"]["parameters"] = {
+            "ready_timeout_seconds": 90
+        }
+        system_path.write_text(json.dumps(system))
         self.evaluation["models"].reverse()
         path = self.root / "evaluation.yaml"
         path.write_text(json.dumps(self.evaluation))
@@ -151,6 +161,146 @@ class CampaignTests(unittest.TestCase):
         path.write_text(json.dumps(self.evaluation))
         self.assertIn("pairs differ", self.invoke(*args, expected=1))
         self.assertFalse(self.output.exists())
+
+    def test_endpoint_settings_are_checked_without_pinning_worker_urls(self):
+        self.invoke("--target", "alpha")
+        ref = self.output / "plans/alpha.json"
+        path = self.root / "beta.yaml"
+        system = json.loads(path.read_text())
+        endpoint = system["profiles"]["backend"]["chat"]["endpoint"]
+        endpoint["base_url"] = "http://localhost:9998/v1"
+        args = ("--target", "beta", "--reference-plan", str(ref))
+        self.output = self.root / "relocated"
+        path.write_text(json.dumps(system))
+        self.invoke(*args)
+        self.output = self.root / "rejected"
+        for field, value, label in (
+            ("context_length", 8192, "endpoint.context_length"),
+            ("tokenizer_path", str(self.root), "endpoint.local_tokenizer"),
+            (
+                "tokenize_url",
+                "http://localhost:9998/tokenize",
+                "endpoint.tokenizer_services",
+            ),
+        ):
+            with self.subTest(field=field), patch.dict(endpoint, {field: value}):
+                path.write_text(json.dumps(system))
+                self.assertIn(label, self.invoke(*args, expected=1))
+                self.assertFalse(self.output.exists())
+
+    def test_reference_checks_semantics_in_all_three_adapters(self):
+        app = Application(package_root(), self.root)
+        matrix, _ = app.user_matrix_plan(
+            self.root / "alpha.yaml", self.root / "evaluation.yaml"
+        )
+        specs = matrix["plans"][0]["resolved"]["specs"]
+        specs["benchmark"] = app.specs.resolve("benchmark", "coco_karpathy_test")
+        specs["evaluation"] = app.specs.resolve("evaluation", "coco_caption_current")
+        specs["deployment"] = {
+            "backend": {"adapter": "vllm"},
+            "model_location": {"local_path": "/worker/model"},
+            "parameters": {"seed": 42, "dtype": "bfloat16"},
+        }
+        reference = plan_campaign.protocol_rows(copy.deepcopy(matrix))
+        specs["benchmark"]["dataset"]["parameters"]["root"] = "/other/images"
+        specs["evaluation"]["parameters"].update(
+            java_home="/other/java", scorer_root="/other/scorer"
+        )
+        specs["deployment"]["parameters"].update(
+            executable="/other/executable", port=4051
+        )
+        plan_campaign.check_reference(matrix, reference, app.registry)
+
+        location = specs["deployment"]["model_location"]
+        location.update(local_path="/other/model", tokenizer_path="/other/model/")
+        plan_campaign.check_reference(matrix, reference, app.registry)
+        with (
+            patch.dict(location, {"tokenizer_path": "/other/tokenizer"}),
+            self.assertRaisesRegex(ConfigError, "backend.independent_tokenizer"),
+        ):
+            plan_campaign.check_reference(matrix, reference, app.registry)
+
+        for field, value in (
+            ("derived_from", {"id": "parent"}),
+            ("transformation", {"kind": "dequantization"}),
+        ):
+            with (
+                self.subTest(field=field),
+                patch.dict(specs["model"].setdefault("metadata", {}), {field: value}),
+                self.assertRaisesRegex(ConfigError, "model." + field),
+            ):
+                plan_campaign.check_reference(matrix, reference, app.registry)
+
+        for section, key, value, label in (
+            ("deployment", "dtype", "float16", "backend.dtype"),
+            ("deployment", "seed", 1, "backend.seed"),
+            ("deployment", "extra_args", ["--some-option"], "backend.extra_args"),
+            ("evaluation", "thinking_mode", "enabled", "evaluator.thinking_mode"),
+            ("dataset", "files", ["another.json"], "dataset.files"),
+        ):
+            with self.subTest(label=label):
+                obj = (
+                    specs["benchmark"]["dataset"]
+                    if section == "dataset"
+                    else specs[section]
+                )
+                with (
+                    patch.dict(obj["parameters"], {key: value}),
+                    self.assertRaisesRegex(ConfigError, label),
+                ):
+                    plan_campaign.check_reference(matrix, reference, app.registry)
+        specs["deployment"]["backend"]["adapter"] = "other-engine"
+        with self.assertRaisesRegex(
+            ConfigError, "settings differ from reference plan: backend"
+        ):
+            plan_campaign.check_reference(matrix, reference, app.registry)
+
+    def test_plugin_controls_its_own_worker_parameters(self):
+        plugin = self.root / "plugins/dataset/test_data"
+        plugin.mkdir(parents=True)
+        manifest = {
+            "adapter_api": "1.0",
+            "kind": "dataset",
+            "name": "test_data",
+            "version": "1.0.0",
+            "operations": ["resolve"],
+            "user_config": {
+                "schema_version": "1.0",
+                "worker_local_parameters": ["mount"],
+            },
+        }
+        entry = plugin / "adapter"
+        entry.write_text("#!/bin/sh\necho '" + json.dumps(manifest) + "'\n")
+        entry.chmod(0o700)
+        with patch.dict(
+            os.environ, {"MODEL_EVAL_ADAPTER_PATHS": str(self.root / "plugins")}
+        ):
+            app = Application(package_root(), self.root)
+            matrix, _ = app.user_matrix_plan(
+                self.root / "alpha.yaml", self.root / "evaluation.yaml"
+            )
+            data = matrix["plans"][0]["resolved"]["specs"]["benchmark"]["dataset"]
+            data.update(
+                provider="test_data",
+                parameters={"mount": "local", "root": "validation"},
+            )
+            reference = plan_campaign.protocol_rows(copy.deepcopy(matrix))
+            data["parameters"]["mount"] = "other"
+            plan_campaign.check_reference(matrix, reference, app.registry)
+            data["parameters"]["root"] = "train"
+            with self.assertRaisesRegex(ConfigError, "dataset.root"):
+                plan_campaign.check_reference(matrix, reference, app.registry)
+
+    def test_builtin_worker_parameters_are_declared(self):
+        for manifest in (package_root() / "adapters").glob("*/*/manifest.json"):
+            config = json.loads(manifest.read_text()).get("user_config", {})
+            if local := config.get("worker_local_parameters"):
+                schema = json.loads(
+                    (manifest.parent / config["parameters_schema"]).read_text()
+                )
+                self.assertFalse(
+                    set(local) - schema["properties"].keys(), str(manifest)
+                )
 
     def test_local_selection_and_existing_output(self):
         self.targets["beta"]["system"] = "absent.yaml"

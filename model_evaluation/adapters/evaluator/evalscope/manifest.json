@@ -19,6 +19,7 @@
     "requirement_set": "1.0"
   },
   "user_config": {
+    "worker_local_parameters": ["executable"],
     "parameters_schema": "user_parameters.schema.json",
     "root_required": false,
     "schema_version": "1.0"

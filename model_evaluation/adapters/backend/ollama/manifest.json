@@ -25,6 +25,14 @@
       "ready_timeout_seconds": 180,
       "shutdown_timeout_seconds": 15.0
     },
+    "worker_local_parameters": [
+      "api_model_name",
+      "cwd",
+      "executable",
+      "port",
+      "ready_timeout_seconds",
+      "shutdown_timeout_seconds"
+    ],
     "parameters_schema": "user_parameters.schema.json",
     "schema_version": "1.0"
   },
