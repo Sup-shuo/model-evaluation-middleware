@@ -105,6 +105,8 @@ def _basis(benchmark: dict, dataset: dict, evaluation: dict) -> dict:
     }
     params = evaluation.get("parameters") or {}
     validate_sampling_mode(params)
+    if "execution_mode" in params and not is_mmstar(basis):
+        raise AdapterError("CONFIG_INVALID", "execution_mode requires MMStar")
     if params.get("mmstar_standard") == "recommended" and not is_mmstar(basis):
         raise AdapterError("CONFIG_INVALID", "Recommended sampling requires MMStar")
     if is_mmstar(basis):

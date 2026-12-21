@@ -46,6 +46,10 @@ def formal_reason(config, run_id):
     protocol = evaluator.get("protocol") if isinstance(evaluator, dict) else None
     if isinstance(protocol, dict) and protocol.get("purpose") == "diagnostic":
         return "diagnostic run"
+    if isinstance(evaluator, dict):
+        parameters = evaluator.get("parameters") or {}
+        if parameters.get("execution_mode", "standard") != "standard":
+            return "non-formal execution mode"
     if config.get("run_mode") in {"smoke", "limited", "diagnostic"}:
         return config["run_mode"] + " run"
     if re.search(r"(^|[-_])smoke($|[-_])", run_id, flags=re.I):
@@ -162,6 +166,12 @@ def validate_candidate(row, *, allow_legacy_mmstar=False):
         evaluation = alignment.get("Evaluation protocol")
         if isinstance(evaluation, dict) and evaluation.get("purpose") == "diagnostic":
             raise ValueError("diagnostic runs cannot be formal candidates")
+        if "Execution mode" in alignment:
+            if alignment["Execution mode"] != "standard":
+                raise ValueError("non-formal execution mode")
+            batch = alignment.get("Evaluation batch size")
+            if type(batch) is not int or batch < 1:
+                raise ValueError("standard execution requires a positive batch size")
     if not isinstance(row["transformation"], dict):
         raise ValueError("transformation must be an object")
     if type(row["is_derived"]) is not bool:

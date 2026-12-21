@@ -560,7 +560,10 @@ def plan_start(i, c):
             "auth": auth,
             "tokenizer_path": tokenizer,
             "context_length": max_len,
-            "num_concurrent": int(params.get("num_concurrent", 16)),
+            "num_concurrent": min(
+                int(params.get("num_concurrent", 16)),
+                int(params.get("max_num_seqs", defaults["max_num_seqs"])),
+            ),
         },
     }
 

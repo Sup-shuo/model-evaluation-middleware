@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+from functools import lru_cache
 from typing import Any
 
 from jsonschema import Draft202012Validator
@@ -22,6 +23,15 @@ def adapter_user_config(client) -> dict[str, Any]:
             f"user_config.schema_version 不受支持: {value.get('schema_version')!r}"
         )
     return copy.deepcopy(value)
+
+
+@lru_cache(maxsize=32)
+def _parameter_validator(schema_text: str):
+    # The same adapter schema applies to every model. Key by contents so
+    # changes made between config loads are visible immediately.
+    schema = json_loads_strict(schema_text)
+    Draft202012Validator.check_schema(schema)
+    return Draft202012Validator(schema, format_checker=contract_format_checker())
 
 
 def validate_adapter_user_parameters(
@@ -58,12 +68,7 @@ def validate_adapter_user_parameters(
             f"adapter {kind}/{adapter_name} 缺少用户参数 schema: {schema_path.name}"
         )
     try:
-        schema = json_loads_strict(schema_path.read_text(encoding="utf-8"))
-        Draft202012Validator.check_schema(schema)
-        validator = Draft202012Validator(
-            schema,
-            format_checker=contract_format_checker(),
-        )
+        validator = _parameter_validator(schema_path.read_text(encoding="utf-8"))
         errors = sorted(
             validator.iter_errors(value),
             key=lambda error: list(error.absolute_path),

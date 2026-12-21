@@ -378,6 +378,7 @@ def main():
         r"\bollama\b",
         r"\bsglang\b",
         r"\blm_eval\b",
+        r"\bevalscope\b|\bmmstar\b|\bevalscope_mmstar\b",
         r"\bopencompass\b",
         r"\blighteval\b",
         r"\bbbh\b",

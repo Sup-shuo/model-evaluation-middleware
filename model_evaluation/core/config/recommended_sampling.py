@@ -1,66 +1,58 @@
-"""Compile explicit per-model recommendations into ordinary frozen profiles."""
-
-from __future__ import annotations
+"""Register evaluator parameters, sharing identical model recommendations."""
 
 from copy import deepcopy
 
 from model_evaluation.core.config.adapter_config import validate_adapter_user_parameters
-from model_evaluation.core.errors import ConfigError
-
-_SAMPLING = (
-    "temperature",
-    "top_p",
-    "top_k",
-    "min_p",
-    "presence_penalty",
-    "repetition_penalty",
-)
+from model_evaluation.core.errors import AdapterExecutionError, ConfigError
 
 
 def register_evaluations(
-    app, specs, base, *, system_parameters, requested, benchmarks, models
+    app, specs, base, *, client, system_parameters, requested, benchmarks, models
 ) -> dict[str, str]:
-    """Share a profile only when its full recommendation, including source, matches."""
-    if base.get("parameters", {}).get("mmstar_standard") != "recommended":
+    if "compile_parameters" not in client.identity.manifest["operations"]:
         specs.register("evaluation", base)
         return {}
 
-    if benchmarks != ["mmstar"] or requested.get("mmstar_standard") != "recommended":
-        raise ConfigError(
-            "Select mmstar alone and explicitly request mmstar_standard=recommended"
+    # One isolated call per configuration. Never send model paths or backend settings.
+    recommendations = {
+        mid: row.get("recommended_sampling") for mid, row in models.items()
+    }
+    try:
+        result = client.invoke(
+            "compile_parameters",
+            {
+                "parameters": base.get("parameters", {}),
+                "system": system_parameters,
+                "requested": requested,
+                "benchmarks": benchmarks,
+                "recommendations": recommendations,
+            },
         )
-    for layer, params in (("system", system_parameters), ("evaluation", requested)):
-        conflicts = set(params).intersection((*_SAMPLING, "sampling_source"))
-        if conflicts:
-            raise ConfigError(
-                f"{layer} cannot override recommended_sampling: {sorted(conflicts)}"
-            )
-        batch = params.get("eval_batch_size", 1)
-        if type(batch) is not int or batch != 1:
-            raise ConfigError("recommended_sampling requires eval_batch_size=1")
+    except AdapterExecutionError as exc:
+        if exc.code != "CONFIG_INVALID":
+            raise
+        raise ConfigError(str(exc)) from exc
 
-    if type(requested.get("seed")) is not int:
-        raise ConfigError(
-            "recommended_sampling requires an explicit integer seed in evaluation"
-        )
-    thinking = requested.get("thinking_mode")
-    if thinking not in ("enabled", "disabled"):
-        raise ConfigError(
-            "recommended_sampling requires explicit thinking_mode in evaluation"
-        )
+    def register(profile, overrides):
+        if overrides:
+            profile.setdefault("parameters", {}).update(overrides)
+            validate_adapter_user_parameters(
+                app,
+                "evaluator",
+                client.identity.name,
+                profile["parameters"],
+                profile["id"],
+            )
+        specs.register("evaluation", profile)
+
+    per_model = result.get("per_model")
+    if not per_model:
+        register(base, result["parameters"])
+        return {}
 
     profiles = {}
     paired = {}
-    for model_id, row in models.items():
-        sampling = row.get("recommended_sampling")
-        if not sampling or type(sampling.get("top_k")) is not int:
-            raise ConfigError(
-                f"{model_id}: explicit recommended_sampling with integer top_k required"
-            )
-        if sampling["thinking_mode"] != thinking:
-            raise ConfigError(
-                f"{model_id}: recommended_sampling thinking_mode mismatch"
-            )
+    for model_id, sampling in recommendations.items():
         model = specs.resolve("model", model_id)
         if "recommended_sampling" in model["metadata"]:
             raise ConfigError(
@@ -74,19 +66,11 @@ def register_evaluations(
             profile = deepcopy(base)
             if profiles:
                 profile["id"] += "-" + model_id
-            profile["parameters"].update(
-                {key: sampling[key] for key in _SAMPLING},
-                sampling_source=sampling["source"],
-                eval_batch_size=1,
+            register(profile, per_model[model_id])
+            profiles[identity] = model_id, profile["id"]
+        first, paired[model_id] = profiles[identity]
+        if per_model[first] != per_model[model_id]:
+            raise ConfigError(
+                f"{model_id}: conflicting parameters for identical recommendations"
             )
-            validate_adapter_user_parameters(
-                app,
-                "evaluator",
-                profile["framework"]["adapter"],
-                profile["parameters"],
-                f"{model_id}.recommended_sampling",
-            )
-            specs.register("evaluation", profile)
-            profiles[identity] = profile["id"]
-        paired[model_id] = profiles[identity]
     return paired

@@ -16,9 +16,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from model_evaluation.adapters.binding.evalscope.impl import _basis
 from model_evaluation.adapters.evaluator.evalscope.archived_mmstar import (
     full_subset_counts,
-    matching_requests,
     published_evidence,
-    verify_recommended_settings,
+    verified_request_peak,
+    verify_execution_settings,
 )
 from model_evaluation.adapters.evaluator.evalscope.completeness import (
     validate_completeness,
@@ -278,12 +278,31 @@ def rescore(path, *, max_budget_exhausted_rate=None, min_parseable_rate=None):
         datetime.fromisoformat(terminal["finished_at"])
         - datetime.fromisoformat(terminal["started_at"])
     ).total_seconds()
-    params = config["evaluator"].get("parameters", {})
-    verify_recommended_settings(config, metadata, protocol)
-    generation = protocol.get("generation") or {
-        k: params.get(k, v)
-        for k, v in {"seed": 42, "temperature": 0.0, "top_p": 1.0, "top_k": 1}.items()
-    }
+    generation, batch = verify_execution_settings(config, metadata, protocol)
+    peak = (
+        verified_request_peak(
+            run.root, count, protocol, generation, eval_batch_size=batch
+        )
+        if protocol["version"] == 3
+        else None
+    )
+    execution = {}
+    statistics = {}
+    if "execution_mode" in parameters:
+        execution = {
+            "execution_mode": parameters["execution_mode"],
+            "eval_batch_size": batch,
+        }
+        recorded = metadata["comparison_execution"]["evaluator"]
+        seconds = (run.performance() or {}).get("evaluation_duration_seconds")
+        statistics["execution_statistics"] = {
+            **execution,
+            "requested_eval_batch_size": recorded["requested_eval_batch_size"],
+            "recommended_concurrency": recorded["recommended_concurrency"],
+            "peak_client_inflight": peak,
+            "evaluation_seconds": seconds,
+            "samples_per_hour": count * 3600 / seconds if seconds and peak else None,
+        }
     model = config["model"]
     origin = (model.get("metadata") or {}).get("derived_from")
     release = origin.get("ref") if isinstance(origin, dict) else None
@@ -299,11 +318,8 @@ def rescore(path, *, max_budget_exhausted_rate=None, min_parseable_rate=None):
         "published_scores_match": True,
         "configured_quality_passed": configured_quality,
         "run_elapsed_seconds": elapsed,
-        "requests_match": (
-            matching_requests(run.root, count, protocol, generation)
-            if protocol["version"] == 3
-            else None
-        ),
+        "requests_match": peak is not None if protocol["version"] == 3 else None,
+        **statistics,
         "conditions": comparison_conditions(
             config,
             runtime["runtime_versions"],
@@ -321,6 +337,7 @@ def rescore(path, *, max_budget_exhausted_rate=None, min_parseable_rate=None):
             "protocol": protocol,
             "context": capacity[0],
             "generation": generation,
+            **execution,
         },
         "unified_rescore": {
             "accuracy": unified_score,
@@ -379,7 +396,7 @@ def compare_full_reports(current, baseline):
         and key["release"]
         and key["dataset_revision"]
         and key["protocol"]["version"] == 3,
-        "a matching release, dataset, v3 protocol, context and generation settings are required",
+        "a matching release, dataset, v3 protocol, context, generation and execution settings are required",
     )
     for report in (current, baseline):
         _require(

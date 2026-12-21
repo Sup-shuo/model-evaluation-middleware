@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from model_evaluation.core.config.merge import deep_merge
 from model_evaluation.core.errors import ConfigError
 
 _TOKEN = re.compile(r"\{([A-Za-z0-9_.]+)\}")
@@ -80,16 +81,6 @@ def _resolve_under_root(root_value: str | None, rendered: str, *, label: str) ->
     return str(candidate)
 
 
-def _deep_merge(base: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
-    out = copy.deepcopy(base)
-    for key, value in patch.items():
-        if isinstance(value, dict) and isinstance(out.get(key), dict):
-            out[key] = _deep_merge(out[key], value)
-        else:
-            out[key] = copy.deepcopy(value)
-    return out
-
-
 def resolve_deployment_profile(
     deployment: dict[str, Any],
     model: dict[str, Any],
@@ -109,7 +100,6 @@ def resolve_deployment_profile(
     keeps catalog entries portable while ensuring managed backends receive an
     absolute local tokenizer path.
     """
-    effective = copy.deepcopy(deployment)
     if deployment_override:
         if not isinstance(deployment_override, dict):
             raise ConfigError("run override deployment must be an object")
@@ -122,7 +112,7 @@ def resolve_deployment_profile(
             raise ConfigError(
                 f"run deployment override cannot change structural fields: {sorted(forbidden)}"
             )
-        effective = _deep_merge(effective, deployment_override)
+    effective = deep_merge(deployment, deployment_override or {})
     location = copy.deepcopy(effective.get("model_location") or {})
     if not location:
         return effective, {

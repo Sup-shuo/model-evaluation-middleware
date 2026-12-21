@@ -135,3 +135,15 @@ class RequestAuditTests(unittest.TestCase):
         ]
         self.assertEqual(first[1], second[1])
         self.assertNotEqual(first[0], second[0])
+
+    def test_worker_overflow_blocked_before_send_and_recorded(self):
+        audit = RequestAudit(max_inflight=2)
+        req = request(b'{"seed":42}')
+        with audit.observe(req), audit.observe(req):
+            with (
+                self.assertRaisesRegex(RuntimeError, "eval_batch_size"),
+                audit.observe(req),
+            ):
+                self.fail("third request escaped")
+        self.assertEqual(audit.active, 0)
+        self.assertEqual(audit.summary()["peak_client_inflight"], 3)

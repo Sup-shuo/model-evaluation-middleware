@@ -547,6 +547,21 @@
       ],
       "type": "object"
     },
+    "evaluator_compile_parameters": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["parameters", "system", "requested", "benchmarks", "recommendations"],
+      "properties": {
+        "parameters": {"type": "object"},
+        "system": {"type": "object"},
+        "requested": {"type": "object"},
+        "benchmarks": {"type": "array", "items": {"type": "string"}},
+        "recommendations": {
+          "type": "object",
+          "additionalProperties": {"type": ["object", "null"]}
+        }
+      }
+    },
     "evaluator_requirements": {
       "additionalProperties": false,
       "properties": {

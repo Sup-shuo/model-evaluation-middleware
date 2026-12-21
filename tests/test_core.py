@@ -1767,6 +1767,38 @@ class CoreTests(unittest.TestCase):
                     old / "link", current, label="run", require_dir=True
                 )
 
+    def test_matrix_mixed_exclusions_keep_order_and_independent_overrides(self):
+        app = SimpleNamespace(
+            matrix_schemas=MatrixSchemas(PACKAGE_ROOT / "schemas" / "user")
+        )
+        spec = {
+            "schema_version": "1.0",
+            "id": "pairing",
+            "models": ["a", "b"],
+            "platforms": ["p", "other"],
+            "deployments": ["d"],
+            "benchmarks": ["x", "y"],
+            "evaluations": ["e1", "e2"],
+            "exclude": [
+                {"model": "a", "evaluation": "e2"},
+                {"evaluation": "e1", "model": "b"},
+                {"platform": "other"},
+                {"benchmark": "y", "model": "a"},
+            ],
+            "overrides": {"deployment": {"parameters": {"a": 1}}},
+            "per_model_overrides": {"b": {"deployment": {"parameters": {"b": 2}}}},
+        }
+        runs = MatrixPlanner(app).expand(spec)
+        self.assertEqual(
+            [(r["model"], r["benchmark"], r["evaluation"]) for r in runs],
+            [("a", "x", "e1"), ("b", "x", "e2"), ("b", "y", "e2")],
+        )
+        runs[1]["overrides"]["deployment"]["parameters"]["b"] = 3
+        self.assertEqual(
+            runs[2]["overrides"]["deployment"]["parameters"], {"a": 1, "b": 2}
+        )
+        self.assertEqual(spec["overrides"]["deployment"]["parameters"], {"a": 1})
+
     def test_matrix_max_combinations_rejected_before_iteration(self):
         app = SimpleNamespace(
             matrix_schemas=MatrixSchemas(PACKAGE_ROOT / "schemas" / "user")

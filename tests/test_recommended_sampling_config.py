@@ -11,7 +11,13 @@ import yaml
 
 from model_evaluation import package_root
 from model_evaluation.core.app import Application
-from model_evaluation.core.errors import ConfigError, ModelEvalError
+from model_evaluation.core.errors import (
+    AdapterProtocolError,
+    ConfigError,
+    ModelEvalError,
+)
+from model_evaluation.core.registry.adapter_registry import AdapterClient
+from model_evaluation.core.registry.operation_contracts import validate_operation_output
 from model_evaluation.core.run_mode import plan_scope
 
 RECOMMENDATION = {
@@ -67,6 +73,49 @@ class RecommendedSamplingConfigTests(unittest.TestCase):
         system.write_text(json.dumps(self.system))
         evaluation.write_text(json.dumps(self.evaluation))
         return self.app.load_user_config(system, evaluation, smoke=smoke)
+
+    def test_only_one_parameter_call_per_matrix_and_no_model_paths(self):
+        self.evaluation["models"].append(dict(self.model, id="other"))
+        with patch.object(
+            AdapterClient, "invoke", autospec=True, side_effect=AdapterClient.invoke
+        ) as invoke:
+            self.compile()
+        invoke.assert_called_once()
+        _, op, inputs = invoke.call_args.args
+        self.assertEqual(op, "compile_parameters")
+        self.assertEqual(len(inputs["recommendations"]), 2)
+        self.assertNotIn("example/model", json.dumps(inputs))
+
+    def test_reject_partial_unrequested_or_ambiguous_adapter_output(self):
+        inputs = {"recommendations": {"a": RECOMMENDATION, "b": RECOMMENDATION}}
+        for output in (
+            {"per_model": {"a": {}}},
+            {"per_model": {"a": {}, "b": {}, "c": {}}},
+            {"per_model": {"a": {}, "b": None}},
+            {"parameters": {}, "per_model": {"a": {}, "b": {}}},
+            {"parameters": {}, "backend": {}},
+        ):
+            with self.subTest(output=output), self.assertRaises(AdapterProtocolError):
+                validate_operation_output(
+                    self.app.schemas,
+                    "evaluator",
+                    "compile_parameters",
+                    output,
+                    input_obj=inputs,
+                )
+
+    def test_system_pool_does_not_mask_run_override_or_imply_a_preset_choice(self):
+        self.params.update(execution_mode="standard", mmstar_standard="unified")
+        self.system_params["eval_batch_size"] = 2
+        for size in (2, 4):
+            if size == 4:
+                self.params["eval_batch_size"] = size
+            bundle = self.compile()
+            profile = bundle.specs.resolve(
+                "evaluation", bundle.generated["evaluation_id"]
+            )
+            self.assertEqual(profile["parameters"]["eval_batch_size"], size)
+            self.assertNotIn("evaluation_ids_by_model", bundle.generated)
 
     def test_catalog_and_inline_models_get_only_their_own_parameters(self):
         catalog = self.root / "models"
@@ -211,3 +260,41 @@ class RecommendedSamplingConfigTests(unittest.TestCase):
             self.assertEqual(params["eval_batch_size"], 8)
             self.assertNotIn("sampling_source", params)
             self.assertNotIn("exclude", bundle.matrix_spec)
+
+    def test_worker_policy_is_independent_of_generation_and_preset_defaults(self):
+        for mode, size, expected in (
+            ("diagnostic", None, 1),
+            ("standard", 4, 4),
+            ("throughput", None, 16),
+            ("throughput", 6, 6),
+        ):
+            with (
+                self.subTest(mode=mode, size=size),
+                patch.dict(self.params, execution_mode=mode),
+            ):
+                if size is not None:
+                    self.params["eval_batch_size"] = size
+                bundle = self.compile()
+                profile = bundle.specs.resolve(
+                    "evaluation", bundle.generated["evaluation_id"]
+                )
+                params = profile["parameters"]
+                self.assertEqual(params["eval_batch_size"], expected)
+                self.assertEqual(params["execution_mode"], mode)
+                self.assertEqual(params["temperature"], RECOMMENDATION["temperature"])
+                self.assertEqual(params["seed"], 0)
+                self.assertEqual(params["max_tokens"], 32768)
+
+    def test_reject_ambiguous_execution_settings(self):
+        for options in (
+            dict(execution_mode="standard"),
+            dict(execution_mode="diagnostic", eval_batch_size=2),
+            dict(execution_mode="throughput", eval_batch_size=True),
+            dict(execution_mode="auto"),
+        ):
+            with (
+                self.subTest(options=options),
+                patch.dict(self.params, options),
+                self.assertRaises(ConfigError),
+            ):
+                self.compile()

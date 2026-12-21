@@ -127,3 +127,16 @@ class VllmBatchTokenTests(unittest.TestCase):
                         self.assertRaises(AdapterError),
                     ):
                         operation(self.args(td, params), {})
+
+    def test_service_advertises_the_lower_worker_and_sequence_limit(self):
+        with tempfile.TemporaryDirectory() as td:
+            for workers, sequences in ((4, 8), (8, 2), (32, 32)):
+                inputs = self.args(
+                    td, dict(num_concurrent=workers, max_num_seqs=sequences)
+                )
+                plan = impl.plan_start(inputs, {})
+                self.assertEqual(
+                    plan["attach"]["num_concurrent"], min(workers, sequences)
+                )
+                argv = plan["process"]["argv"]
+                self.assertEqual(argv[argv.index("--max-num-seqs") + 1], str(sequences))

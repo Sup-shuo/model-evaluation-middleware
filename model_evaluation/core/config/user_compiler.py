@@ -71,54 +71,38 @@ def compile_user_config(
     backend_type = str(backend["type"])
     evaluator_type = str(evaluator["type"])
 
-    backend_profile_parameters = copy.deepcopy(backend.get("parameters") or {})
+    # _selected_profile returns a private copy. Normalize the shortcut once
+    # so validation, model overrides and deployment all see the same command.
+    backend_profile_parameters = backend.setdefault("parameters", {})
     if backend.get("executable") is not None:
-        executable = str(backend.get("executable") or "").strip()
-        if not executable:
-            raise ConfigError(
-                f"system.profiles.backend.{backend_profile_id}.executable 不能为空"
-            )
-        if (
-            "executable" in backend_profile_parameters
-            and backend_profile_parameters["executable"] != executable
-        ):
-            raise ConfigError(
-                f"system.profiles.backend.{backend_profile_id}.executable 与 parameters.executable 同时配置且值不一致"
-            )
-        backend_profile_parameters["executable"] = executable
-    backend_client = _validate_adapter_user_parameters(
-        app,
-        "backend",
-        backend_type,
-        backend_profile_parameters,
-        f"system.profiles.backend.{backend_profile_id}.parameters",
+        label = f"system.profiles.backend.{backend_profile_id}.executable"
+        command = str(backend["executable"]).strip()
+        if not command:
+            raise ConfigError(f"{label} 不能为空")
+        _merge_ergonomic_parameter(
+            backend_profile_parameters, "executable", command, label=label
+        )
+
+    def validate_layers(kind, profile_id, profile):
+        name = profile["type"]
+        client = _validate_adapter_user_parameters(
+            app,
+            kind,
+            name,
+            profile.get("parameters"),
+            f"system.profiles.{kind}.{profile_id}.parameters",
+        )
+        requested = (evaluation.get(kind) or {}).get("parameters") or {}
+        _validate_adapter_user_parameters(
+            app, kind, name, requested, f"evaluation.{kind}.parameters"
+        )
+        return client, requested
+
+    backend_client, backend_run_parameters = validate_layers(
+        "backend", backend_profile_id, backend
     )
-    backend_run_parameters = copy.deepcopy(
-        (evaluation.get("backend") or {}).get("parameters") or {}
-    )
-    _validate_adapter_user_parameters(
-        app,
-        "backend",
-        backend_type,
-        backend_run_parameters,
-        "evaluation.backend.parameters",
-    )
-    evaluator_client = _validate_adapter_user_parameters(
-        app,
-        "evaluator",
-        evaluator_type,
-        evaluator.get("parameters"),
-        f"system.profiles.evaluator.{evaluator_profile_id}.parameters",
-    )
-    evaluator_run_parameters = copy.deepcopy(
-        (evaluation.get("evaluator") or {}).get("parameters") or {}
-    )
-    _validate_adapter_user_parameters(
-        app,
-        "evaluator",
-        evaluator_type,
-        evaluator_run_parameters,
-        "evaluation.evaluator.parameters",
+    evaluator_client, evaluator_run_parameters = validate_layers(
+        "evaluator", evaluator_profile_id, evaluator
     )
 
     mode = _backend_mode(backend, backend_client)
@@ -215,31 +199,28 @@ def compile_user_config(
             )
 
     environment_overrides = evaluation.get("environments") or {}
-    evaluator_env_value = environment_overrides.get(
-        "evaluator", evaluator.get("environment")
-    )
-    eval_env, eval_env_params = _environment(
-        app,
-        evaluator_env_value,
-        system=system,
-        label="evaluation.environments.evaluator"
-        if "evaluator" in environment_overrides
-        else f"system.profiles.evaluator.{evaluator_profile_id}.environment",
-    )
 
-    backend_env: dict[str, str] | None = None
-    backend_env_params: dict[str, Any] = {}
-    if mode == "managed":
-        backend_env_value = environment_overrides.get(
-            "backend", backend.get("environment")
+    def role_environment(role, profile_id, profile):
+        label = (
+            f"evaluation.environments.{role}"
+            if role in environment_overrides
+            else f"system.profiles.{role}.{profile_id}.environment"
         )
-        backend_env, backend_env_params = _environment(
+        return _environment(
             app,
-            backend_env_value,
+            environment_overrides.get(role, profile.get("environment")),
             system=system,
-            label="evaluation.environments.backend"
-            if "backend" in environment_overrides
-            else f"system.profiles.backend.{backend_profile_id}.environment",
+            label=label,
+        )
+
+    eval_env, eval_env_params = role_environment(
+        "evaluator", evaluator_profile_id, evaluator
+    )
+    backend_env = None
+    backend_env_params = {}
+    if mode == "managed":
+        backend_env, backend_env_params = role_environment(
+            "backend", backend_profile_id, backend
         )
     elif "backend" in environment_overrides:
         raise ConfigError(
@@ -352,6 +333,7 @@ def compile_user_config(
         app,
         specs,
         evaluation_spec,
+        client=evaluator_client,
         system_parameters=evaluator.get("parameters") or {},
         requested=evaluator_run_parameters,
         benchmarks=evaluation["benchmarks"],

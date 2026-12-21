@@ -6,6 +6,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from model_evaluation.sdk.evalscope_mmstar import (
     answer_protocol,
+    execution_batch,
     is_mmstar,
     max_tokens,
     validate_sampling_mode,
@@ -23,6 +24,75 @@ else:  # invoke.py imports impl as a standalone sibling.
     from completeness import validate_completeness
     from mmstar_scores import audit_metadata, projection, reconcile
     from predictions import validate_predictions
+
+
+def compile_parameters(i, c):
+    """Resolve MMStar defaults using explicit layers, before any service starts."""
+    params, system, requested = i["parameters"], i["system"], i["requested"]
+    explicit = "execution_mode" in params
+    recommended = params.get("mmstar_standard") == "recommended"
+    if not (explicit or recommended):
+        return {"parameters": {}}
+    if i["benchmarks"] != ["mmstar"]:
+        raise AdapterError("CONFIG_INVALID", "Select mmstar alone for this mode")
+
+    # The preset's default pool is not an explicit concurrency request.
+    batch, _ = execution_batch({**system, **requested})
+    if not recommended:
+        return {"parameters": {"eval_batch_size": batch}}
+    if requested.get("mmstar_standard") != "recommended":
+        raise AdapterError(
+            "CONFIG_INVALID", "Explicitly request mmstar_standard=recommended"
+        )
+    fields = (
+        "temperature",
+        "top_p",
+        "top_k",
+        "min_p",
+        "presence_penalty",
+        "repetition_penalty",
+    )
+    for layer, settings in (("system", system), ("evaluation", requested)):
+        conflicts = settings.keys() & (*fields, "sampling_source")
+        if conflicts:
+            raise AdapterError(
+                "CONFIG_INVALID",
+                f"{layer} cannot override recommended_sampling: {sorted(conflicts)}",
+            )
+        size = settings.get("eval_batch_size", 1)
+        if not explicit and (type(size) is not int or size != 1):
+            raise AdapterError(
+                "CONFIG_INVALID", "recommended_sampling requires eval_batch_size=1"
+            )
+    if type(requested.get("seed")) is not int:
+        raise AdapterError(
+            "CONFIG_INVALID",
+            "recommended_sampling requires an explicit integer seed in evaluation",
+        )
+    thinking = requested.get("thinking_mode")
+    if thinking not in ("enabled", "disabled"):
+        raise AdapterError(
+            "CONFIG_INVALID",
+            "recommended_sampling requires explicit thinking_mode in evaluation",
+        )
+
+    per_model = {}
+    for mid, sampling in i["recommendations"].items():
+        if not sampling or type(sampling.get("top_k")) is not int:
+            raise AdapterError(
+                "CONFIG_INVALID",
+                f"{mid}: explicit recommended_sampling with integer top_k required",
+            )
+        if sampling["thinking_mode"] != thinking:
+            raise AdapterError(
+                "CONFIG_INVALID", f"{mid}: recommended_sampling thinking_mode mismatch"
+            )
+        per_model[mid] = {
+            **{key: sampling[key] for key in fields},
+            "sampling_source": sampling["source"],
+            "eval_batch_size": batch,
+        }
+    return {"per_model": per_model}
 
 
 def requirements(i, c):
@@ -173,6 +243,8 @@ def _generation_config(params: dict) -> dict:
 
 def _check_mmstar_protocol(task, params):
     if not is_mmstar(task):
+        if "execution_mode" in params:
+            raise AdapterError("CONFIG_INVALID", "execution_mode requires MMStar")
         if params.get("mmstar_standard") == "recommended":
             raise AdapterError("CONFIG_INVALID", "Recommended sampling requires MMStar")
         if params.get("thinking_mode") in ("enabled", "disabled"):
@@ -197,12 +269,14 @@ def _check_mmstar_protocol(task, params):
 
 
 def _check_mmstar_executable(protocol, params):
-    if (protocol["mode"] == "direct" or "thinking_mode" in protocol) and params.get(
-        "executable", "evalscope"
-    ) != "evalscope":
+    if (
+        protocol["mode"] == "direct"
+        or "thinking_mode" in protocol
+        or "execution_mode" in params
+    ) and params.get("executable", "evalscope") != "evalscope":
         raise AdapterError(
             "CONFIG_INVALID",
-            "MMStar direct or explicit thinking_mode uses the selected environment's EvalScope Python CLI",
+            "MMStar direct or explicit thinking/execution mode uses the selected environment's EvalScope Python CLI",
         )
 
 
@@ -235,6 +309,10 @@ def plan_evaluate(i, c):
     evaluation = i["evaluation"]
     params = _parameters(evaluation)
     mmstar = _check_mmstar_protocol(task, params)
+    limits = service.get("limits", {})
+    if limits is None:
+        raise AdapterError("CONFIG_INVALID", "Service limits must be an object")
+    requested_batch_size, eval_batch_size = execution_batch(params, limits)
     if mmstar:
         context_length, _ = _mmstar_service_capacity(service, "COMPATIBILITY_ERROR")
         if (
@@ -294,37 +372,23 @@ def plan_evaluate(i, c):
 
     output = Path(i["output_root"]).resolve()
     executable = str(params.get("executable") or "evalscope")
+    comparison_generation = {
+        key: generation[key]
+        for key in ("temperature", "top_p", "top_k", "max_tokens", "seed")
+        if key in generation
+    } | (sampling or {})
     command = [executable]
     if mmstar and executable == "evalscope":
         command = ["python", str(Path(__file__).with_name("mmstar_cli.py").resolve())]
         if mmstar["mode"] == "thinking":
             command.append("--native-prompt")
-        if sampling is not None:
-            expected = {
-                **sampling,
-                "max_tokens": mmstar["max_tokens"],
-                "enable_thinking": thinking == "enabled",
-            }
+        if sampling is not None or "execution_mode" in params:
+            expected = comparison_generation.copy()
+            if thinking:
+                expected["enable_thinking"] = thinking == "enabled"
             command.extend(
                 ["--expected-generation", json.dumps(expected, sort_keys=True)]
             )
-    # EvalScope uses eval_batch_size as the worker count for OpenAI requests.
-    requested_batch_size = params.get(
-        "eval_batch_size", 1 if sampling is not None else 8
-    )
-    limits = service.get("limits") or {}
-    if type(requested_batch_size) is not int or requested_batch_size < 1:
-        raise AdapterError(
-            "CONFIG_INVALID", "eval_batch_size must be a positive integer"
-        )
-    eval_batch_size = requested_batch_size
-    if "recommended_concurrency" in limits:
-        concurrency = limits["recommended_concurrency"]
-        if type(concurrency) is not int or concurrency < 1:
-            raise AdapterError(
-                "CONFIG_INVALID", "recommended_concurrency must be a positive integer"
-            )
-        eval_batch_size = min(requested_batch_size, concurrency)
     argv = command + [
         "eval",
         "--model",
@@ -388,17 +452,17 @@ def plan_evaluate(i, c):
             "eval_type": "openai_api",
             "task_id": task_id,
             "comparison_evaluator": {
+                **(
+                    {"execution_mode": params["execution_mode"]}
+                    if "execution_mode" in params
+                    else {}
+                ),
                 "eval_batch_size": eval_batch_size,
                 "requested_eval_batch_size": requested_batch_size,
                 "recommended_concurrency": limits.get("recommended_concurrency"),
                 "dataset_hub": str(dataset_hub) if dataset_hub else None,
             },
-            "comparison_generation": {
-                key: generation[key]
-                for key in ("temperature", "top_p", "top_k", "max_tokens", "seed")
-                if key in generation
-            }
-            | (sampling or {}),
+            "comparison_generation": comparison_generation,
         },
     }
     return {"process": process, "raw_result_root": str(output)}
@@ -725,6 +789,7 @@ def snapshot(i, c):
 
 
 OPERATIONS = {
+    "compile_parameters": compile_parameters,
     "requirements": requirements,
     "plan_preflight": plan_preflight,
     "plan_evaluate": plan_evaluate,

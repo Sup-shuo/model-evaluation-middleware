@@ -140,7 +140,14 @@ user_parameters.schema.json  # 可选，Adapter 自有用户参数
 | Backend | 服务需求、预检、启动、探活 | requirements, plan_preflight?, plan_start, probe_service, snapshot |
 | Dataset | 定位、物化、验证数据 | resolve, prepare, verify, snapshot |
 | Binding | Benchmark 到框架 task 的绑定 | requirements, build_task, protocol_fingerprint |
-| Evaluator | 框架预检、执行计划、结果标准化 | requirements, plan_preflight?, plan_evaluate, normalize, snapshot |
+| Evaluator | 参数解析、框架预检、执行计划、结果标准化 | compile_parameters?, requirements, plan_preflight?, plan_evaluate, normalize, snapshot |
+
+Evaluator 可选声明 `compile_parameters`。编译一份用户配置时只调用一次，所有模型共用这次调用。
+输入包括合并后的 `parameters`、系统层 `system`、本次显式参数 `requested`、`benchmarks`
+和按模型 ID 排列的 `recommendations`。这样适配器可以区分预设默认值和用户指定值。
+返回 `{"parameters": {...}}` 表示统一覆盖，空对象沿用原配置。需要按模型绑定推荐采样时，
+返回 `{"per_model": {"模型ID": {...}}}`，须覆盖全部所选模型且每个模型均已声明推荐参数。
+Core 校验参数、合并相同推荐配置并生成计划。未声明此操作的适配器沿用原流程。
 
 Adapter 之间禁止相互 import。跨组件通信只通过 canonical objects；外部 Adapter 可使用公共 SDK，不需要 import Core。
 

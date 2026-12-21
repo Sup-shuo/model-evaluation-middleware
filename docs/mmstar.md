@@ -37,7 +37,7 @@ Run `python scripts/rescore_mmstar.py RUN` to check the original scores and comp
 
 Use [evaluation-recommended.yaml](../examples/mmstar/evaluation-recommended.yaml) for an independent MMStar comparison with EvalScope 1.10.0. The example uses the [Qwen3.5-9B general thinking settings](https://huggingface.co/Qwen/Qwen3.5-9B#best-practices). Check that the model card applies to the selected checkpoint and task. Supply a source link or revision and all six sampling values in the selected model's `recommended_sampling` block, inline or in the model catalog. The controller does not fetch the card or infer settings from a model name.
 
-Set `mmstar_standard: recommended` in the evaluation. Choose an explicit experiment seed (42 in the example). Keep sampling values out of evaluator and system overrides. Each model gets its own settings, with one request in flight. Group models by template switch in separate evaluations. Use `enabled` with `thinking` and 32768 output tokens, or `disabled` with `direct` and 16384. These budgets and the quality checks above remain fixed by the benchmark.
+Set `mmstar_standard: recommended` in the evaluation. Choose an explicit experiment seed (42 in the example). Keep sampling values out of evaluator and system overrides. Each model gets its own settings. Omitting `execution_mode` preserves the original single-request behavior for recommended sampling. Group models by template switch in separate evaluations. Use `enabled` with `thinking` and 32768 output tokens, or `disabled` with `direct` and 16384. These budgets and the quality checks above remain fixed by the benchmark.
 
 ```bash
 ./eval-manager plan --system-config examples/mmstar/system.yaml --evaluation-config examples/mmstar/evaluation-recommended.yaml --smoke
@@ -75,9 +75,36 @@ the original repetition flag and any long exact suffix in character units.
 For structured messages, the start offset is relative to the block with the
 longest qualifying suffix. No generated text or image is included.
 
-## Diagnosing differences between runs
+## Choosing request concurrency
 
-EvalScope uses the smaller of the requested `eval_batch_size` (default 8) and the service's `limits.recommended_concurrency` when declared. The evaluator process metadata records the requested size, the recommendation and the effective size. A change in effective batch size can affect reproducibility.
+Each request contains one image and question. EvalScope can send several requests at once. The top-level `execution.mode` controls scheduling between runs. The separate `evaluator.parameters.execution_mode` controls workers within one MMStar v3 run. It works with `unified`, `native` and `recommended` sampling. Keep the prompt, seed, output budget and sampling values fixed while choosing concurrency.
+
+| Execution mode | Worker count | Use |
+| --- | --- | --- |
+| `diagnostic` | 1. Omit `eval_batch_size` or set it to 1. | Reproduce a failure |
+| `standard` | Specify a positive integer `eval_batch_size`. A lower advertised service limit fails the run before evaluation. | Compare full runs at the same fixed concurrency |
+| `throughput` | Smaller of `eval_batch_size` (default 16) and the required service recommendation | Explore throughput within configured limits |
+
+For example, merge the following fields into the corresponding sections of [the recommended example](../examples/mmstar/evaluation-recommended.yaml) after validating four workers on the selected hardware.
+
+```yaml
+backend:
+  parameters:
+    max_num_seqs: 4
+    num_concurrent: 4
+evaluator:
+  parameters:
+    execution_mode: standard
+    eval_batch_size: 4
+```
+
+Managed vLLM advertises the lower of `max_num_seqs` and `num_concurrent`. These are configured ceilings. Check KV cache capacity, memory and observed scheduling independently. Without an execution mode the recommended profile stays at one worker. Other profiles retain their existing default of eight workers, capped by the service recommendation when available.
+
+Start with the same limited sample IDs at 1, 2, 4, 8 and 16 workers, increasing only while capacity, request audits and quality checks pass. Use enough questions to occupy the pool. Inspect both scores, parse rate, budget stops, repetition and memory before selecting a fixed size. Compare `execution_statistics.samples_per_hour` in the offline rescore report. It uses evaluator time, excludes service startup and requires a verified request audit. The report distinguishes the requested size, advertised limit, effective pool and observed peak. A small run may use fewer workers than configured.
+
+Diagnostic, throughput and limited runs stay outside formal summaries. Keep the same execution mode and effective worker count for formal comparisons. Existing results without a mode remain a separate group.
+
+## Diagnosing differences between runs
 
 For the default MMStar CLI, look for `MMSTAR_REQUEST_AUDIT` in the evaluation log. Each profile counts HTTP attempts with the same observed numeric sampling parameters after SDK serialization. Retries count separately. `peak_client_inflight` measures overlapping client calls. Server scheduling and batch composition require separate backend evidence. Check `http_attempts` and `unreadable` before drawing conclusions. A custom evaluator executable may bypass this instrumentation. The audit omits prompts, images, credentials, headers and URLs.
 

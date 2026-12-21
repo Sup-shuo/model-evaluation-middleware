@@ -23,7 +23,10 @@ _FIELDS = (
 
 
 class RequestAudit:
-    def __init__(self, expected_thinking=None, expected_generation=None):
+    def __init__(
+        self, expected_thinking=None, expected_generation=None, *, max_inflight=None
+    ):
+        self.max_inflight = max_inflight
         self.expected_generation = expected_generation
         self.mismatches = 0
         self.expected_thinking = expected_thinking
@@ -67,10 +70,13 @@ class RequestAudit:
                 self.profiles[profile] += 1
             self.active += 1
             self.peak = max(self.peak, self.active)
+            exceeded = self.max_inflight is not None and self.peak > self.max_inflight
         try:
+            if exceeded:
+                raise RuntimeError("MMStar request concurrency exceeds eval_batch_size")
             if mismatch:
                 raise RuntimeError(
-                    "MMStar serialized request disagrees with recommended generation settings"
+                    "MMStar serialized request disagrees with bound generation settings"
                 )
             if self.expected_thinking is not None and (
                 profile is None
@@ -98,12 +104,16 @@ class RequestAudit:
 
 
 @contextmanager
-def trace_requests(expected_thinking=None, expected_generation=None):
+def trace_requests(
+    expected_thinking=None, expected_generation=None, *, max_inflight=None
+):
     # EvalScope 1.10 uses the OpenAI SDK's sync and async default HTTP clients.
     # Intercept after extra_body merging, with the SDK's own retries and timeouts.
     from openai import DefaultAsyncHttpxClient, DefaultHttpxClient
 
-    audit = RequestAudit(expected_thinking, expected_generation)
+    audit = RequestAudit(
+        expected_thinking, expected_generation, max_inflight=max_inflight
+    )
     send = DefaultHttpxClient.send
     async_send = DefaultAsyncHttpxClient.send
 
@@ -121,11 +131,13 @@ def trace_requests(expected_thinking=None, expected_generation=None):
             patch.object(DefaultAsyncHttpxClient, "send", traced_async),
         ):
             yield
+            if max_inflight is not None and audit.peak > max_inflight:
+                raise RuntimeError("MMStar request concurrency exceeds eval_batch_size")
             if expected_generation is not None and (
                 not audit.profiles or audit.mismatches
             ):
                 raise RuntimeError(
-                    "Expected matching MMStar requests for recommended sampling"
+                    "Expected matching MMStar requests for bound generation settings"
                 )
             if expected_thinking is not None and not audit.profiles:
                 raise RuntimeError(

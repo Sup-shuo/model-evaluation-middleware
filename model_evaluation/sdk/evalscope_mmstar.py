@@ -32,7 +32,60 @@ def _recommended_generation(parameters):
     return {**generation, "top_k": k, "seed": seed}
 
 
+def execution_batch(parameters, limits=None):
+    """Return requested and effective worker counts. None means planning offline."""
+    explicit = "execution_mode" in parameters
+    mode = parameters.get("execution_mode")
+    recommended = parameters.get("mmstar_standard") == "recommended"
+    if explicit:
+        if mode not in ("diagnostic", "standard", "throughput"):
+            raise AdapterError("CONFIG_INVALID", "Unknown execution_mode")
+        if parameters.get("mmstar_standard") not in (
+            "recommended",
+            "unified",
+            "native",
+        ):
+            raise AdapterError("CONFIG_INVALID", "execution_mode requires MMStar v3")
+        if mode == "standard" and "eval_batch_size" not in parameters:
+            raise AdapterError(
+                "CONFIG_INVALID", "standard requires explicit eval_batch_size"
+            )
+    serial = mode == "diagnostic" or (not explicit and recommended)
+    default = 1 if serial else 16 if mode == "throughput" else 8
+    requested = parameters.get("eval_batch_size", default)
+    if type(requested) is not int or requested < 1:
+        raise AdapterError(
+            "CONFIG_INVALID", "eval_batch_size must be a positive integer"
+        )
+    if serial and requested != 1:
+        raise AdapterError(
+            "CONFIG_INVALID", "Serial execution requires eval_batch_size=1"
+        )
+    if limits is None:
+        return requested, requested
+    if not isinstance(limits, dict):
+        raise AdapterError("CONFIG_INVALID", "Service limits must be an object")
+    if "recommended_concurrency" not in limits:
+        if mode == "throughput":
+            raise AdapterError(
+                "COMPATIBILITY_ERROR", "throughput requires recommended_concurrency"
+            )
+        return requested, requested
+    cap = limits["recommended_concurrency"]
+    if type(cap) is not int or cap < 1:
+        raise AdapterError(
+            "CONFIG_INVALID", "recommended_concurrency must be a positive integer"
+        )
+    if mode == "standard" and requested > cap:
+        raise AdapterError(
+            "COMPATIBILITY_ERROR",
+            "Fixed eval_batch_size exceeds recommended_concurrency",
+        )
+    return requested, min(requested, cap)
+
+
 def validate_sampling_mode(parameters):
+    execution_batch(parameters)
     if parameters.get("mmstar_standard") != "recommended" and {
         "min_p",
         "presence_penalty",
@@ -111,11 +164,6 @@ def answer_protocol(parameters):
                 raise AdapterError(
                     "CONFIG_INVALID",
                     "Recommended sampling needs explicit thinking_mode",
-                )
-            batch = parameters.get("eval_batch_size", 1)
-            if type(batch) is not int or batch != 1:
-                raise AdapterError(
-                    "CONFIG_INVALID", "Recommended sampling requires eval_batch_size=1"
                 )
             p.update(
                 sampling_source=source, generation=_recommended_generation(parameters)

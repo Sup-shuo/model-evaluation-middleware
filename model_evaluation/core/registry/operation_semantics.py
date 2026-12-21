@@ -301,7 +301,23 @@ def _validate_binding(schemas, operation, output, input_obj, label) -> None:
 
 
 def _validate_evaluator(schemas, operation, output, input_obj, label) -> None:
-    if operation == "requirements":
+    if operation == "compile_parameters":
+        if set(output) == {"parameters"}:
+            _obj(output["parameters"], f"{label}.parameters")
+            return
+        models = input_obj["recommendations"]
+        overrides = _obj(output.get("per_model"), f"{label}.per_model")
+        if (
+            set(output) != {"per_model"}
+            or not overrides
+            or overrides.keys() != models.keys()
+        ):
+            raise AdapterProtocolError(f"{label} requires exactly the selected models")
+        for mid, params in overrides.items():
+            _obj(params, f"{label}.per_model.{mid}")
+            if not models[mid]:
+                raise AdapterProtocolError(f"{label} missing recommendation for {mid}")
+    elif operation == "requirements":
         schemas.validate("requirement_set", output)
         _validate_requirement_namespaces(
             output,

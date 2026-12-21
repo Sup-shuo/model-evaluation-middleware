@@ -5,8 +5,10 @@ import json
 import runpy
 import sys
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stdout
 from pathlib import Path
+from threading import Barrier
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -144,8 +146,12 @@ class RecommendedSamplingTests(unittest.TestCase):
                 self.run_wrapper(argv, {**expected, "enable_thinking": thinking})
 
     def run_wrapper(self, argv, expected):
+        workers = int(argv[argv.index("--eval-batch-size") + 1])
+        ready = Barrier(workers, timeout=5)
+
         class Client:
             def send(self, request):
+                ready.wait()
                 return 200
 
         def fake_evalscope():
@@ -155,7 +161,11 @@ class RecommendedSamplingTests(unittest.TestCase):
             extra = generation.pop("extra_body")
             generation.pop("retries")
             generation.pop("timeout")
-            self.assertEqual(Client().send(chat_request({**generation, **extra})), 200)
+            requests = [chat_request({**generation, **extra}) for _ in range(workers)]
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                self.assertEqual(
+                    list(pool.map(Client().send, requests)), [200] * workers
+                )
             return 0
 
         modules = {
@@ -180,7 +190,10 @@ class RecommendedSamplingTests(unittest.TestCase):
             runpy.run_path(argv[1], run_name="__main__")
         self.assertEqual(exit_call.exception.code, 0)
         report = json.loads(output.getvalue().split("MMSTAR_REQUEST_AUDIT ", 1)[1])
-        self.assertEqual(report["profiles"], [{"parameters": expected, "attempts": 1}])
+        self.assertEqual(report["peak_client_inflight"], workers)
+        self.assertEqual(
+            report["profiles"], [{"parameters": expected, "attempts": workers}]
+        )
 
     def test_missing_or_changed_wire_parameters_fail_before_dispatch(self):
         expected = {**GENERATION, "max_tokens": 32768, "enable_thinking": True}
@@ -195,7 +208,7 @@ class RecommendedSamplingTests(unittest.TestCase):
                 incomplete = body.copy()
                 del incomplete[key]
                 with (
-                    self.assertRaisesRegex(RuntimeError, "recommended"),
+                    self.assertRaisesRegex(RuntimeError, "generation settings"),
                     audit.observe(chat_request(incomplete)),
                 ):
                     self.fail("unverified request escaped")
@@ -207,7 +220,7 @@ class RecommendedSamplingTests(unittest.TestCase):
         ):
             with (
                 self.subTest(change=change),
-                self.assertRaisesRegex(RuntimeError, "recommended"),
+                self.assertRaisesRegex(RuntimeError, "generation settings"),
                 audit.observe(chat_request({**body, **change})),
             ):
                 self.fail("changed request escaped")
@@ -228,3 +241,71 @@ class RecommendedSamplingTests(unittest.TestCase):
             inputs["evaluation"]["parameters"]["mmstar_standard"] = standard
             with self.assertRaisesRegex(AdapterError, "recommended"):
                 impl.plan_preflight(inputs, {})
+
+    def test_worker_ladder_preserves_bound_prompt_sampling_and_serialized_request(self):
+        for n in (1, 2, 4, 8, 16):
+            with self.subTest(n=n), patch.object(impl, "require_chat_image"):
+                inputs = make_inputs()
+                inputs["evaluation"]["parameters"].update(
+                    execution_mode="standard", eval_batch_size=n
+                )
+                inputs["service"]["limits"] = {"recommended_concurrency": n}
+                process = impl.plan_evaluate(inputs, {})["process"]
+                argv = process["argv"]
+                self.assertEqual(argv[argv.index("--eval-batch-size") + 1], str(n))
+                self.assertEqual(
+                    process["metadata"]["comparison_evaluator"]["execution_mode"],
+                    "standard",
+                )
+                self.run_wrapper(
+                    argv, {**GENERATION, "max_tokens": 32768, "enable_thinking": True}
+                )
+
+    def test_unified_and_native_modes_audit_the_exact_profile_without_recommendations(
+        self,
+    ):
+        for standard in ("unified", "native"):
+            with (
+                self.subTest(standard=standard),
+                patch.object(impl, "require_chat_image"),
+            ):
+                inputs = make_inputs()
+                params = inputs["evaluation"]["parameters"]
+                for key in (*GENERATION, "sampling_source"):
+                    del params[key]
+                params.update(mmstar_standard=standard, execution_mode="diagnostic")
+                inputs["task"]["metadata"]["mmstar_answer_protocol"] = (
+                    impl.answer_protocol(params)
+                )
+                argv = impl.plan_evaluate(inputs, {})["process"]["argv"]
+                self.assertEqual(argv[argv.index("--eval-batch-size") + 1], "1")
+                self.run_wrapper(
+                    argv,
+                    dict(
+                        seed=42,
+                        temperature=0.0,
+                        top_p=1.0,
+                        top_k=1,
+                        max_tokens=32768,
+                        enable_thinking=True,
+                    ),
+                )
+
+    def test_fixed_excess_or_unknown_throughput_fails_before_probing(self):
+        inputs = make_inputs()
+        params = inputs["evaluation"]["parameters"]
+        with patch.object(impl, "require_chat_image") as probe:
+            params.update(execution_mode="throughput")
+            with self.assertRaisesRegex(AdapterError, "recommended_concurrency"):
+                impl.plan_evaluate(inputs, {})
+            inputs["service"]["limits"] = {"recommended_concurrency": 3}
+            params.update(execution_mode="standard", eval_batch_size=4)
+            with self.assertRaisesRegex(AdapterError, "recommended_concurrency"):
+                impl.plan_evaluate(inputs, {})
+            probe.assert_not_called()
+            params["execution_mode"] = "throughput"
+            evidence = impl.plan_evaluate(inputs, {})["process"]["metadata"][
+                "comparison_evaluator"
+            ]
+            self.assertEqual(evidence["requested_eval_batch_size"], 4)
+            self.assertEqual(evidence["eval_batch_size"], 3)

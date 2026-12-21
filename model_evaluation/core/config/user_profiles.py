@@ -27,17 +27,8 @@ def compile_deployment(
     backend_type = str(backend["type"])
     params = _deep_merge(
         _backend_default_parameters(backend_client),
-        copy.deepcopy(backend.get("parameters") or {}),
+        backend.get("parameters") or {},
     )
-    if backend.get("executable"):
-        # Backend executables are workload commands.  Keep an unqualified
-        # command unqualified so the selected EnvironmentProvider can
-        # resolve it inside Conda/venv/current rather than freezing it to
-        # the controller process environment.  Explicit absolute paths
-        # remain explicit and isolated environment adapters validate that
-        # they belong to the selected environment.
-        params["executable"] = str(backend["executable"]).strip()
-
     deployment: dict[str, Any] = {
         "schema_version": "1.1",
         "id": deployment_id,

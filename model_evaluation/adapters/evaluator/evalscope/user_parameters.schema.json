@@ -13,6 +13,7 @@
     "thinking_mode": {"enum": ["default", "enabled", "disabled", "required"]},
     "executable": {"type": "string", "minLength": 1},
     "expected_version": {"type": "string", "minLength": 1},
+    "execution_mode": {"enum": ["diagnostic", "standard", "throughput"]},
     "eval_batch_size": {"type": "integer", "minimum": 1},
     "limit": {
       "anyOf": [

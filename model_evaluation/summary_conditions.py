@@ -65,6 +65,8 @@ def comparison_conditions(
         )
     if framework == "evalscope":
         effective = recorded.get("evaluator") or {}
+        if "execution_mode" in parameters or "execution_mode" in effective:
+            alignment["Execution mode"] = effective.get("execution_mode")
         generation = {
             **_select(
                 parameters, ("temperature", "top_p", "top_k", "max_tokens", "seed")
@@ -328,6 +330,8 @@ def comparison_blockers(current, baseline):
             evaluation = alignment.get("Evaluation protocol")
             if isinstance(evaluation, dict) and evaluation.get("purpose") != "formal":
                 reasons.append(f"{side}: non-formal evaluation protocol")
+            if alignment.get("Execution mode", "standard") != "standard":
+                reasons.append(f"{side}: non-formal execution mode")
         if not isinstance(record.get("unknown"), list):
             reasons.append(f"{side}: missing evidence status")
         else:

@@ -4,6 +4,7 @@ import copy
 import math
 from itertools import product
 
+from model_evaluation.core.config.merge import deep_merge
 from model_evaluation.core.config.overrides import validate_run_overrides
 from model_evaluation.core.errors import ConfigError
 from model_evaluation.core.execution_plan import validate_execution_plan
@@ -19,22 +20,6 @@ AXIS_KEYS = {
     "evaluation": "evaluations",
 }
 _DEFAULT_MAX_COMBINATIONS = 100_000
-
-
-def _excluded(combo: dict[str, str], rules: list[dict]) -> bool:
-    return any(
-        all(combo.get(key) == value for key, value in rule.items()) for rule in rules
-    )
-
-
-def _merge_dict(base: dict, patch: dict) -> dict:
-    out = copy.deepcopy(base)
-    for key, value in patch.items():
-        if isinstance(value, dict) and isinstance(out.get(key), dict):
-            out[key] = _merge_dict(out[key], value)
-        else:
-            out[key] = copy.deepcopy(value)
-    return out
 
 
 def finalize_matrix_plan(obj: dict) -> None:
@@ -120,7 +105,11 @@ class MatrixPlanner:
                 f"{sorted(unknown_models)}"
             )
         axis_values = {axis: set(spec[AXIS_KEYS[axis]]) for axis in AXES}
+        # Index partial rules once. Model/profile pairings can generate thousands.
+        exclusions = {}
         for rule in excludes:
+            keys = tuple(sorted(rule))
+            exclusions.setdefault(keys, set()).add(tuple(rule[k] for k in keys))
             for axis, value in rule.items():
                 if value not in axis_values[axis]:
                     raise ConfigError(
@@ -130,15 +119,16 @@ class MatrixPlanner:
         seen = set()
         for combination in product(*values):
             combo = dict(zip(AXES, combination))
-            if _excluded(combo, excludes):
+            if any(
+                tuple(combo[k] for k in keys) in blocked
+                for keys, blocked in exclusions.items()
+            ):
                 continue
             run = {"schema_version": "1.0", **combo}
-            overrides = copy.deepcopy(spec.get("overrides") or {})
             model_patch = (spec.get("per_model_overrides") or {}).get(
                 combo["model"]
             ) or {}
-            if model_patch:
-                overrides = _merge_dict(overrides, model_patch)
+            overrides = deep_merge(spec.get("overrides") or {}, model_patch)
             if overrides:
                 run["overrides"] = overrides
             tags = list(spec.get("tags") or [])

@@ -58,6 +58,7 @@ if __name__ == "__main__":
         .get("chat_template_kwargs", {})
         .get("enable_thinking")
     )
-    with trace_requests(expected, expected_generation):
+    workers = int(sys.argv[sys.argv.index("--eval-batch-size") + 1])
+    with trace_requests(expected, expected_generation, max_inflight=workers):
         status = run_cmd()
     raise SystemExit(status)

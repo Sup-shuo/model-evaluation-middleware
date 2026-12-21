@@ -6,6 +6,7 @@
   "kind": "evaluator",
   "name": "evalscope",
   "operations": [
+    "compile_parameters",
     "requirements",
     "plan_preflight",
     "plan_evaluate",

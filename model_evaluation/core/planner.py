@@ -14,6 +14,7 @@ from model_evaluation.core.compatibility import (
 from model_evaluation.core.config.deployment import resolve_deployment_profile
 from model_evaluation.core.config.evaluation import resolve_evaluation_profile
 from model_evaluation.core.config.loader import SpecRepository
+from model_evaluation.core.config.merge import deep_merge
 from model_evaluation.core.config.overrides import validate_run_overrides
 from model_evaluation.core.config.platform import adapter_parameters
 from model_evaluation.core.errors import ConfigError
@@ -52,20 +53,9 @@ class Planner:
         source_bundle = self.specs.resolve_bundle(run_spec)
         bundle = dict(source_bundle)
         overrides = run_spec.get("overrides") or {}
-        platform = __import__("copy").deepcopy(source_bundle["platform"])
         platform_patch = overrides.get("platform") or {}
+        platform = deep_merge(source_bundle["platform"], platform_patch)
         if platform_patch:
-
-            def merge(base, patch):
-                out = __import__("copy").deepcopy(base)
-                for key, value in patch.items():
-                    if isinstance(value, dict) and isinstance(out.get(key), dict):
-                        out[key] = merge(out[key], value)
-                    else:
-                        out[key] = __import__("copy").deepcopy(value)
-                return out
-
-            platform = merge(platform, platform_patch)
             self.schemas.validate("platform_profile", platform)
         bundle["platform"] = platform
         effective_deployment, deployment_resolution = resolve_deployment_profile(
