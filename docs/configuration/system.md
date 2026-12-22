@@ -125,6 +125,51 @@ An Evaluation selects one explicitly with `evaluator.profile`; the unused
 profile remains inactive. For setup guidance see [Environment isolation](environments.md) and
 [Evaluation frameworks](../components/evaluators.md).
 
+## Reuse data and compiled kernels
+
+These optional System settings keep immutable inputs, compiled kernels,
+per-job scratch space and published results in separate directories.
+Leave them unset to keep the existing cache layout.
+
+```yaml
+profiles:
+  backend:
+    vllm:
+      type: vllm
+      environment: vllm-env
+      parameters:
+        compile_cache_root: /srv/worker/compiled
+        compile_cache_profile: sm80-cuda12-stack1
+  evaluator:
+    evalscope:
+      type: evalscope
+      environment: evalscope-env
+      parameters:
+        readonly_dataset_dir: /srv/benchmarks/mmstar-release
+paths:
+  cache: /srv/jobs/example/scratch
+  results: /srv/jobs/example/results
+```
+
+Choose a trusted local compilation directory. Set the profile to identify
+the accelerator architecture and installed driver, runtime, vLLM and compiler
+versions. Change it when any of these change. The controller adds the device
+vendor and ordered device IDs and claims that partition for parallel execution.
+Workers sharing a partition must use the same controller lock directory.
+Keep scratch and results unique per concurrent worker. Cache reuse does not
+change where model weights or Hugging Face files are stored.
+
+For MMStar on EvalScope 1.10.0, prepare the validation split once using the
+native loader. Copy the resulting `datasets/evalscope_MMStar-*` directory
+from the EvalScope dataset directory to the same relative location beneath
+`readonly_dataset_dir`. Keep one snapshot with its original directory name,
+state, dataset metadata and Arrow shards. Remove write permissions from the
+snapshot tree including both parent directories inside the release, or use
+a read-only mount with read-only file modes. Publish updates at new paths.
+Preflight checks the local split before serving. A cache miss stops evaluation
+without downloading a replacement. Use a separate evaluator profile for other
+tasks or custom dataset arguments.
+
 ## Platform examples
 
 The repository includes examples under `config/systems/`. Treat them as site

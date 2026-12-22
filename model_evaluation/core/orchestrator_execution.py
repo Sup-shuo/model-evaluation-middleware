@@ -18,7 +18,7 @@ from model_evaluation.core.orchestration_pipeline import (
     prepare_platform,
     start_service,
 )
-from model_evaluation.core.parallel_execution import parallel_claims
+from model_evaluation.core.parallel_execution import parallel_claims, validate_storage
 from model_evaluation.core.placement import validate_placement
 from model_evaluation.core.process.signals import orchestration_signal_guard
 from model_evaluation.core.results import allocate_run_dir, iso_now
@@ -140,6 +140,9 @@ def execute_plan(orchestrator, plan: dict, *, parallel: bool = False) -> Path:
     validate_placement(plan, orchestrator.registry, orchestrator.schemas)
     check_plan_inputs(orchestrator.registry, plan)
     _reject_incompatible_plan(plan)
+    validate_storage(
+        plan["resolved"], orchestrator.results_root, orchestrator.cache_root
+    )
     if parallel:
         claims = parallel_claims(
             plan,

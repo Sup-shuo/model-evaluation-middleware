@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from pathlib import Path
 
@@ -7,6 +8,50 @@ from model_evaluation.core.errors import ConfigError
 
 BACKEND_CACHE_SOURCE = "backend.parameters.cache_root (overrides --cache-root)"
 EVALUATOR_CACHE_SOURCE = "evaluator cache (--cache-root)"
+
+
+def compile_cache_path(resolved: dict) -> Path | None:
+    params = resolved["specs"]["deployment"].get("parameters") or {}
+    if not {"compile_cache_root", "compile_cache_profile"}.intersection(params):
+        return None
+    base = Path(params.get("compile_cache_root") or "")
+    if not base.is_absolute() or base.resolve() == Path("/"):
+        raise ConfigError("compile_cache_root requires an absolute directory")
+    device = resolved.get("platform", {}).get("device") or {}
+    ids = [str(row["id"]) for row in device.get("devices", [])]
+    parts = [device.get("vendor"), params.get("compile_cache_profile"), *ids]
+    if not ids or not all(
+        isinstance(x, str) and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}", x)
+        for x in parts
+    ):
+        raise ConfigError(
+            "compile cache requires a vendor, environment profile and devices"
+        )
+    path = base.resolve() / parts[0] / parts[1] / ("devices-" + "+".join(ids))
+    if path.resolve() != path:
+        raise ConfigError("compile cache partition must not be a symlink")
+    return path
+
+
+def validate_storage(resolved: dict, results_root: Path, cache_root: Path) -> None:
+    specs = resolved["specs"]
+    params = specs["deployment"].get("parameters") or {}
+    data = (specs["evaluation"].get("parameters") or {}).get("readonly_dataset_dir")
+    compile_path = compile_cache_path(resolved)
+    if not data and not compile_path:
+        return
+    roots = [results_root, cache_root]
+    if params.get("cache_root"):
+        roots.append(Path(params["cache_root"]))
+    if compile_path:
+        roots.append(Path(params["compile_cache_root"]))
+    if data:
+        roots.append(Path(data))
+    paths = [path.resolve() for path in roots]
+    for i, path in enumerate(paths):
+        for other in paths[:i]:
+            if path == other or path in other.parents or other in path.parents:
+                raise ConfigError(f"storage directories overlap: {path} and {other}")
 
 
 def _claim(kind: str, identity: str, *, exclusive: bool = True) -> dict:
@@ -81,6 +126,9 @@ def parallel_claims(plan: dict, *, results_root: Path, cache_root: Path) -> list
                 "parallel execution requires a claim for the managed HTTP endpoint"
             )
 
+        compile_path = compile_cache_path(resolved)
+        if compile_path:
+            roots.append((compile_path, "backend.parameters.compile_cache_root"))
         for name in ("cwd", "cache_root"):
             if parameters.get(name):
                 path = Path(parameters[name])

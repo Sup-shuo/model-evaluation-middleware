@@ -156,6 +156,27 @@ def _execution_env(cache_root, offline: bool) -> dict:
     return env
 
 
+def _readonly_dataset(params, mmstar, dataset_args):
+    if "readonly_dataset_dir" not in params:
+        return None
+    path = Path(params["readonly_dataset_dir"])
+    if (
+        not mmstar
+        or params.get("executable", "evalscope") != "evalscope"
+        or dataset_args
+    ):
+        raise AdapterError(
+            "CONFIG_INVALID",
+            "readonly_dataset_dir requires the native MMStar loader without dataset overrides",
+        )
+    if not path.is_absolute() or path.resolve() == Path("/"):
+        raise AdapterError(
+            "CONFIG_INVALID",
+            "readonly_dataset_dir must be an absolute dataset directory",
+        )
+    return str(path.resolve())
+
+
 def plan_preflight(i, c):
     evaluation = i["evaluation"]
     params = _parameters(evaluation)
@@ -180,6 +201,9 @@ def plan_preflight(i, c):
     dataset_args = ((task or {}).get("metadata") or protocol).get(
         "evalscope_dataset_args"
     ) or {}
+    readonly = _readonly_dataset(params, mmstar, dataset_args)
+    if readonly:
+        payload["readonly_dataset_dir"] = readonly
     payload["dataset_paths"] = [
         dataset_args[key]
         for key in ("dataset_id", "dataset_path", "local_path", "data_dir")
@@ -309,6 +333,8 @@ def plan_evaluate(i, c):
     evaluation = i["evaluation"]
     params = _parameters(evaluation)
     mmstar = _check_mmstar_protocol(task, params)
+    dataset_args = (task.get("metadata") or {}).get("evalscope_dataset_args")
+    readonly = _readonly_dataset(params, mmstar, dataset_args)
     limits = service.get("limits", {})
     if limits is None:
         raise AdapterError("CONFIG_INVALID", "Service limits must be an object")
@@ -415,7 +441,8 @@ def plan_evaluate(i, c):
     ]
     if sample_limit is not None:
         argv += ["--limit", str(sample_limit)]
-    dataset_args = (task.get("metadata") or {}).get("evalscope_dataset_args")
+    if readonly:
+        argv += ["--dataset-dir", readonly]
     if dataset_args:
         argv += [
             "--dataset-args",
@@ -451,6 +478,7 @@ def plan_evaluate(i, c):
             "framework": "evalscope",
             "eval_type": "openai_api",
             "task_id": task_id,
+            **({"readonly_dataset_dir": readonly} if readonly else {}),
             "comparison_evaluator": {
                 **(
                     {"execution_mode": params["execution_mode"]}

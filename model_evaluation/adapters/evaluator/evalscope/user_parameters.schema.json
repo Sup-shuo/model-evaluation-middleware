@@ -5,6 +5,7 @@
   "additionalProperties": false,
   "dependentRequired": {"mmstar_standard": ["mmstar_answer_protocol"], "mmstar_answer_protocol": ["max_tokens"]},
   "properties": {
+    "readonly_dataset_dir": {"type": "string", "pattern": "^/."},
     "mmstar_standard": {"enum": ["unified", "native", "recommended"]},
     "sampling_source": {"type": "string", "pattern": "\\S"},
     "min_p": {"type": "number", "minimum": 0, "maximum": 1},

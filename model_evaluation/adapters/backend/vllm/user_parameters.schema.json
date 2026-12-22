@@ -2,7 +2,13 @@
   "$id": "vllm.user_parameters.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
+  "dependentRequired": {
+    "compile_cache_root": ["compile_cache_profile"],
+    "compile_cache_profile": ["compile_cache_root"]
+  },
   "properties": {
+    "compile_cache_root": {"type": "string", "pattern": "^/."},
+    "compile_cache_profile": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$"},
     "thinking_mode": {"enum": ["required"]},
     "api_model_name": {
       "minLength": 1,

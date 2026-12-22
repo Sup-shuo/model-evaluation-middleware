@@ -13,6 +13,7 @@ from model_evaluation.core.errors import (
 )
 from model_evaluation.core.evaluation_pipeline import evaluate_and_publish
 from model_evaluation.core.files import atomic_json
+from model_evaluation.core.parallel_execution import compile_cache_path
 from model_evaluation.core.placement import recheck_placement
 from model_evaluation.core.run_lifecycle import RunContext
 
@@ -301,6 +302,10 @@ def start_service(orchestrator, context: RunContext) -> None:
     adapter_context = {"workspace": str(context.run_dir), "offline": context.offline}
     if "placement" in context.plan["run_spec"].get("overrides", {}):
         adapter_context["placement"] = True
+    if (deployment.get("parameters") or {}).get("compile_cache_root"):
+        adapter_context["compile_cache_path"] = str(
+            compile_cache_path(context.plan["resolved"])
+        )
     if orchestrator.pm.parallel_cache_root is not None:
         adapter_context["parallel_cache_root"] = str(
             orchestrator.pm.parallel_cache_root

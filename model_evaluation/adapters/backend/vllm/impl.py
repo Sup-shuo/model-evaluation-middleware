@@ -259,16 +259,20 @@ def _cache_env(params, c):
                 "HF_HUB_CACHE": str(hf / "hub"),
             }
         )
-    if parallel:
-        root = Path(parallel)
-        env.update(
-            {
-                "VLLM_CACHE_ROOT": str(root / "vllm"),
-                "TRITON_CACHE_DIR": str(root / "triton"),
-                "TORCHINDUCTOR_CACHE_DIR": str(root / "torchinductor"),
-                "CUDA_CACHE_PATH": str(root / "nv-compute"),
-            }
-        )
+    compile_path = c.get("compile_cache_path")
+    if params.get("compile_cache_root") and not compile_path and not c.get("doctor"):
+        raise AdapterError("CONFIG_INVALID", "missing managed compile cache partition")
+    if compile_path or parallel:
+        root = Path(compile_path or parallel)
+        directories = {
+            "VLLM_CACHE_ROOT": root / "vllm",
+            "TRITON_CACHE_DIR": root / "triton",
+            "TORCHINDUCTOR_CACHE_DIR": root / "torchinductor",
+            "CUDA_CACHE_PATH": root / "nv-compute",
+        }
+        if compile_path and any(path.is_symlink() for path in directories.values()):
+            raise AdapterError("CONFIG_INVALID", "compile cache directory is a symlink")
+        env.update({name: str(path) for name, path in directories.items()})
     return env
 
 
@@ -518,6 +522,10 @@ def plan_start(i, c):
             "huggingface": env["set"]["HF_HOME"],
             "vllm": env["set"]["VLLM_CACHE_ROOT"],
         }
+    if c.get("compile_cache_path"):
+        spec["metadata"].setdefault("cache_roots", {})["compile"] = c[
+            "compile_cache_path"
+        ]
     spec["metadata"]["comparison_backend"] = {
         **facts,
         "seed": seed,
@@ -608,7 +616,7 @@ def plan_preflight(i, c):
             ).lower(),
         }
     }
-    if c.get("parallel_cache_root"):
+    if c.get("parallel_cache_root") or c.get("compile_cache_path"):
         env["set"].update(_cache_env(params, c))
     if bool(c.get("offline", False) or i.get("network_policy") == "offline"):
         env["set"].update(

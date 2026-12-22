@@ -129,7 +129,16 @@ def check_version(root: Path) -> str:
     return version
 
 
-def bounded(cmd: list[str], cwd: Path, timeout: float = 30.0):
+def bounded(
+    cmd: list[str],
+    cwd: Path,
+    timeout: float = 30.0,
+    *,
+    runtime_root: Path | None = None,
+):
+    env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+    if runtime_root is not None:
+        env["MODEL_EVAL_RUNTIME_ROOT"] = str(runtime_root.resolve())
     process = subprocess.run(
         cmd,
         cwd=cwd,
@@ -138,7 +147,7 @@ def bounded(cmd: list[str], cwd: Path, timeout: float = 30.0):
         stderr=subprocess.PIPE,
         timeout=timeout,
         check=False,
-        env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+        env=env,
     )
     if process.returncode:
         raise SystemExit(
@@ -417,6 +426,8 @@ def check_installable_bundle(root: Path) -> None:
             ],
             demo_workspace,
             timeout=20.0,
+            # The mock service must not acquire or recover a live worker's leases.
+            runtime_root=demo_workspace / "runtime",
         )
         demo_payload = json.loads(demo_result.stdout)
         if (

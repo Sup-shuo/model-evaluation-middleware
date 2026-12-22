@@ -13,10 +13,10 @@ from pathlib import Path
 
 if __package__:
     from .arrow_cache import ArrowCacheError, check_dataset_cache
-    from .mmstar_cli import native_runtime
+    from .mmstar_cli import native_runtime, readonly_mmstar
 else:
     from arrow_cache import ArrowCacheError, check_dataset_cache
-    from mmstar_cli import native_runtime
+    from mmstar_cli import native_runtime, readonly_mmstar
 
 
 def _distribution_version() -> str | None:
@@ -50,6 +50,20 @@ def _run(payload: dict) -> dict:
         )
     if payload.get("mmstar_answer_protocol"):
         native_runtime(version)
+    if directory := payload.get("readonly_dataset_dir"):
+        from datasets import load_from_disk
+
+        snapshot = readonly_mmstar(directory)
+        data = load_from_disk(str(snapshot))
+        if len(data) != 1500 or not {
+            "question",
+            "answer",
+            "image",
+            "category",
+            "index",
+        }.issubset(data.column_names):
+            raise ValueError("expected the complete MMStar validation snapshot")
+        payload = {**payload, "dataset_paths": [str(snapshot)]}
     return {
         "framework": "evalscope",
         "arrow_cache": check_dataset_cache(payload),

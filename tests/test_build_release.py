@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import importlib.util
+import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location(
@@ -16,6 +19,24 @@ SPEC.loader.exec_module(BUILD_RELEASE)
 
 
 class BuildReleaseVersionTests(unittest.TestCase):
+    def test_mock_runtime_is_private_to_child(self):
+        with (
+            tempfile.TemporaryDirectory() as temp,
+            patch.dict(os.environ, MODEL_EVAL_RUNTIME_ROOT="/worker"),
+        ):
+            root = Path(temp)
+            result = BUILD_RELEASE.bounded(
+                [
+                    sys.executable,
+                    "-c",
+                    "import os; print(os.environ['MODEL_EVAL_RUNTIME_ROOT'])",
+                ],
+                root,
+                runtime_root=root / "runtime",
+            )
+            self.assertEqual(result.stdout.strip(), str(root.resolve() / "runtime"))
+            self.assertEqual(os.environ["MODEL_EVAL_RUNTIME_ROOT"], "/worker")
+
     def test_pep440_accepts_supported_release_phases(self):
         cases = {
             "4.1.0-alpha31": "4.1.0a31",

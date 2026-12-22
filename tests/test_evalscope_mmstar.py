@@ -148,6 +148,63 @@ class MMStarTests(unittest.TestCase):
             {},
         )
 
+    def test_readonly_snapshot_bound_to_preflight_and_native_command(self):
+        directory = str(self.root.resolve() / "dataset")
+        self.parameters["readonly_dataset_dir"] = directory
+        request = {
+            "task": self.task(),
+            "evaluation": {"parameters": self.parameters},
+            "service": self.service,
+            "cache_root": str(self.root.resolve() / "private"),
+            "output_root": str(self.root / "results"),
+        }
+        probe = impl.plan_preflight(request, {})["process"]
+        self.assertEqual(
+            json.loads(probe["argv"][-1])["readonly_dataset_dir"], directory
+        )
+        with patch.object(impl, "require_chat_image"):
+            process = impl.plan_evaluate(request, {})["process"]
+        argv = process["argv"]
+        self.assertEqual(argv[argv.index("--dataset-dir") + 1], directory)
+        self.assertEqual(process["metadata"]["readonly_dataset_dir"], directory)
+        self.assertEqual(
+            process["env_patch"]["set"]["MODELSCOPE_CACHE"],
+            request["cache_root"] + "/modelscope",
+        )
+        request["task"]["metadata"]["evalscope_dataset_args"] = {"dataset_id": "other"}
+        with self.assertRaises(AdapterError):
+            impl.plan_preflight(request, {})
+        with self.assertRaises(AdapterError):
+            impl.plan_evaluate(request, {})
+
+    def test_readonly_snapshot_rejects_writes_missing_shards_and_fallback(self):
+        root = self.root / "data"
+        snapshot = root / "datasets" / "evalscope_MMStar-test"
+        snapshot.mkdir(parents=True)
+        state = snapshot / "state.json"
+        state.write_text(
+            json.dumps({"_split": "val", "_data_files": [{"filename": "val.arrow"}]})
+        )
+        info = snapshot / "dataset_info.json"
+        info.write_text("{}")
+        with self.assertRaises(ValueError):
+            mmstar_cli.readonly_mmstar(root)
+        for path in (root, root / "datasets", snapshot, state, info):
+            self.addCleanup(path.chmod, 0o755)
+            path.chmod(0o555 if path.is_dir() else 0o444)
+        with self.assertRaises(ValueError):
+            mmstar_cli.readonly_mmstar(root)
+        snapshot.chmod(0o755)
+        shard = snapshot / "val.arrow"
+        shard.touch()
+        snapshot.chmod(0o555)
+        with self.assertRaises(ValueError):
+            mmstar_cli.readonly_mmstar(root)
+        shard.chmod(0o444)
+        self.assertEqual(mmstar_cli.readonly_mmstar(root), snapshot)
+        with self.assertRaisesRegex(RuntimeError, "download disabled"):
+            mmstar_cli.reject_download()
+
     def write(self):
         self.report.write_text(json.dumps(self.native_report))
         for n, kind in enumerate(("predictions", "reviews")):

@@ -19,11 +19,75 @@ sys.path.insert(0, str(ROOT))
 from model_evaluation.adapters.backend.vllm import impl as vllm
 from model_evaluation.adapters.backend.vllm import preflight
 from model_evaluation.core.app import Application
+from model_evaluation.core.errors import ConfigError
+from model_evaluation.core.parallel_execution import (
+    compile_cache_path,
+    parallel_claims,
+    validate_storage,
+)
 from model_evaluation.core.results import build_run_config
 from model_evaluation.sdk.runtime import AdapterError
 
 
 class VllmParallelBatchTests(unittest.TestCase):
+    def test_compile_cache_is_reusable_and_claimed_per_environment_and_device(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            params = {
+                "compile_cache_root": str(root / "compiled"),
+                "compile_cache_profile": "runtime-1",
+            }
+            data = {"readonly_dataset_dir": str(root / "datasets")}
+            device = {"vendor": "test", "devices": [{"id": "0"}]}
+            resolved = {
+                "specs": {
+                    "deployment": {"parameters": params},
+                    "evaluation": {"parameters": data},
+                },
+                "management_mode": "managed",
+                "platform": {"device": device},
+                "endpoint": {"host": "localhost", "port": 8000},
+            }
+            plan = {
+                "resolved": resolved,
+                "resources": [
+                    {"kind": "device", "id": "test:0", "exclusive": True},
+                    {
+                        "kind": "port",
+                        "host": "localhost",
+                        "id": "8000",
+                        "exclusive": True,
+                    },
+                ],
+            }
+            path = compile_cache_path(resolved)
+            self.assertEqual(path, root / "compiled/test/runtime-1/devices-0")
+            for job in ("a", "b"):
+                cache = root / job / "cache"
+                results = root / job / "results"
+                validate_storage(resolved, results, cache)
+                claims = parallel_claims(plan, results_root=results, cache_root=cache)
+                self.assertIn(str(path), [c["id"] for c in claims if c["exclusive"]])
+                env = vllm._cache_env(
+                    params,
+                    {
+                        "compile_cache_path": str(path),
+                        "parallel_cache_root": str(cache),
+                    },
+                )
+                self.assertEqual(env["HF_HOME"], str(cache / "huggingface"))
+                self.assertEqual(env["VLLM_CACHE_ROOT"], str(path / "vllm"))
+                self.assertEqual(env["TRITON_CACHE_DIR"], str(path / "triton"))
+            with self.assertRaisesRegex(ConfigError, "overlap"):
+                validate_storage(resolved, root / "datasets/output", cache)
+            device["devices"].append({"id": "1"})
+            self.assertNotEqual(path, compile_cache_path(resolved))
+            params["compile_cache_profile"] = "../other"
+            with self.assertRaises(ConfigError):
+                compile_cache_path(resolved)
+            with self.assertRaises(AdapterError):
+                vllm._cache_env(params, {})
+
     def test_one_evaluation_freezes_each_models_parallelism_and_device_claims(
         self,
     ) -> None:
