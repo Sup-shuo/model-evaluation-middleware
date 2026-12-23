@@ -197,7 +197,8 @@ def validate_tree(root: Path) -> None:
                 "test_*.py",
             ],
             root,
-            timeout=240.0,
+            # A clean Linux run without bytecode caches can exceed four minutes.
+            timeout=480.0,
         )
     else:
         bounded(
