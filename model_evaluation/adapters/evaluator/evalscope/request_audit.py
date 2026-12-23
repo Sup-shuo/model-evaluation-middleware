@@ -1,10 +1,11 @@
 """Observe serialized MMStar chat requests inside one evaluator process."""
 
+import asyncio
 import json
 import math
 from collections import Counter
 from contextlib import contextmanager
-from threading import Lock
+from threading import Condition, Lock
 from unittest.mock import patch
 
 # Only numeric settings and the boolean template switch. Never serialize messages, URLs or headers.
@@ -36,9 +37,7 @@ class RequestAudit:
 
     @contextmanager
     def observe(self, request):
-        if request.method != "POST" or not request.url.path.endswith(
-            "/chat/completions"
-        ):
+        if not is_chat(request):
             yield
             return
         try:
@@ -103,9 +102,56 @@ class RequestAudit:
             }
 
 
+class ConcurrencyWindow:
+    """Share a throughput budget across sync and async OpenAI clients."""
+
+    def __init__(self, ceiling):
+        if type(ceiling) is not int or ceiling < 1:
+            raise ValueError("a positive concurrency ceiling is required")
+        self.steps = sorted({n for n in (1, 4, 8, 16) if n < ceiling} | {ceiling})
+        self.condition = Condition()
+        self.level = self.active = self.successes = self.epoch = 0
+
+    def enter(self, *, wait):
+        with self.condition:
+            while self.active >= self.steps[self.level]:
+                if not wait:
+                    return None
+                self.condition.wait()
+            self.active += 1
+            return self.epoch
+
+    def finish(self, epoch, response):
+        with self.condition:
+            self.active -= 1
+            # Old in-flight completions cannot promote a new window after backoff.
+            if epoch == self.epoch:
+                ok = response is not None and 200 <= response.status_code < 300
+                self.successes += int(ok)
+                if not ok or (
+                    self.successes >= self.steps[self.level]
+                    and self.level + 1 < len(self.steps)
+                ):
+                    self.level = self.level + 1 if ok else max(0, self.level - 1)
+                    self.successes = 0
+                    self.epoch += 1
+                    print(
+                        "MMSTAR_CONCURRENCY "
+                        + json.dumps(
+                            {"limit": self.steps[self.level], "backoff": not ok}
+                        ),
+                        flush=True,
+                    )
+            self.condition.notify_all()
+
+
+def is_chat(request):
+    return request.method == "POST" and request.url.path.endswith("/chat/completions")
+
+
 @contextmanager
 def trace_requests(
-    expected_thinking=None, expected_generation=None, *, max_inflight=None
+    expected_thinking=None, expected_generation=None, *, max_inflight=None, ramp=False
 ):
     # EvalScope 1.10 uses the OpenAI SDK's sync and async default HTTP clients.
     # Intercept after extra_body merging, with the SDK's own retries and timeouts.
@@ -117,13 +163,32 @@ def trace_requests(
     send = DefaultHttpxClient.send
     async_send = DefaultAsyncHttpxClient.send
 
+    window = ConcurrencyWindow(max_inflight) if ramp else None
+
     def traced(client, request, *args, **kwargs):
-        with audit.observe(request):
-            return send(client, request, *args, **kwargs)
+        epoch = window.enter(wait=True) if window and is_chat(request) else None
+        response = None
+        try:
+            with audit.observe(request):
+                response = send(client, request, *args, **kwargs)
+                return response
+        finally:
+            if epoch is not None:
+                window.finish(epoch, response)
 
     async def traced_async(client, request, *args, **kwargs):
-        with audit.observe(request):
-            return await async_send(client, request, *args, **kwargs)
+        epoch = response = None
+        if window and is_chat(request):
+            # A cancelled waiter must never acquire a slot on a background thread.
+            while (epoch := window.enter(wait=False)) is None:
+                await asyncio.sleep(0.01)
+        try:
+            with audit.observe(request):
+                response = await async_send(client, request, *args, **kwargs)
+                return response
+        finally:
+            if epoch is not None:
+                window.finish(epoch, response)
 
     try:
         with (

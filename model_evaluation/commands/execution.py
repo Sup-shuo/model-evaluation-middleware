@@ -155,6 +155,17 @@ def _handle_plan_or_run(args: argparse.Namespace, app: Application) -> bool:
         _emit_batch(path, summary, reports)
         return True
 
+    if args.cmd == "run-queue":
+        from model_evaluation.commands.queue import run_queue
+
+        rows = run_queue(
+            app, args.plans, args.queue_dir, args.workers, args.idle_timeout
+        )
+        dump(rows)
+        if any(row["status"] != "success" for row in rows.values()):
+            raise SystemExit(3)
+        return True
+
     if args.cmd == "run-plan":
         raw = json_loads_strict(Path(args.plan).read_text(encoding="utf-8"))
         if isinstance(raw, dict) and "matrix_id" in raw:

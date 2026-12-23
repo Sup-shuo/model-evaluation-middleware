@@ -415,6 +415,8 @@ def plan_evaluate(i, c):
             command.extend(
                 ["--expected-generation", json.dumps(expected, sort_keys=True)]
             )
+        if params.get("execution_mode") == "throughput":
+            command.append("--ramp-concurrency")
     argv = command + [
         "eval",
         "--model",

@@ -100,6 +100,16 @@ evaluator:
 
 Managed vLLM advertises the lower of `max_num_seqs` and `num_concurrent`. These are configured ceilings. Check KV cache capacity, memory and observed scheduling independently. Without an execution mode the recommended profile stays at one worker. Other profiles retain their existing default of eight workers, capped by the service recommendation when available.
 
+In `throughput` mode the MMStar wrapper starts with one active chat request.
+A full window of successful HTTP responses opens the next level at 4, 8, 16,
+then the effective worker ceiling, skipping any levels above that ceiling.
+A transport error or non-2xx response lowers the window one level. In-flight
+requests drain normally. Sync and async clients share the same budget.
+`MMSTAR_CONCURRENCY` lines record limit changes separately from the request
+audit. These signals measure transport pressure only. They do not establish
+answer quality or available KV cache. Standard and diagnostic runs keep their
+fixed worker counts.
+
 Start with the same limited sample IDs at 1, 2, 4, 8 and 16 workers, increasing only while capacity, request audits and quality checks pass. Use enough questions to occupy the pool. Inspect both scores, parse rate, budget stops, repetition and memory before selecting a fixed size. Compare `execution_statistics.samples_per_hour` in the offline rescore report. It uses evaluator time, excludes service startup and requires a verified request audit. The report distinguishes the requested size, advertised limit, effective pool and observed peak. A small run may use fewer workers than configured.
 
 Diagnostic, throughput and limited runs stay outside formal summaries. Keep the same execution mode and effective worker count for formal comparisons. Existing results without a mode remain a separate group.

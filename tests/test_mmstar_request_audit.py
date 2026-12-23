@@ -147,3 +147,60 @@ class RequestAuditTests(unittest.TestCase):
                 self.fail("third request escaped")
         self.assertEqual(audit.active, 0)
         self.assertEqual(audit.summary()["peak_client_inflight"], 3)
+
+
+class ConcurrencyWindowTests(unittest.TestCase):
+    def test_ramp_and_backoff_ignore_stale_completions(self):
+        from model_evaluation.adapters.evaluator.evalscope.request_audit import (
+            ConcurrencyWindow,
+        )
+
+        window = ConcurrencyWindow(13)
+        with redirect_stdout(io.StringIO()):
+            for n in (1, 4, 8, 13):
+                slots = [window.enter(wait=False) for _ in range(n)]
+                self.assertNotIn(None, slots)
+                self.assertIsNone(window.enter(wait=False))
+                if n == 13:
+                    window.finish(slots.pop(), SimpleNamespace(status_code=429))
+                for slot in slots:
+                    window.finish(slot, SimpleNamespace(status_code=200))
+        self.assertEqual(window.steps[window.level], 8)
+        self.assertEqual(window.active, 0)
+        self.assertEqual(window.successes, 0)
+
+    def test_cancel_waiter_and_recover(self):
+        class Sync:
+            def send(self, req):
+                return SimpleNamespace(status_code=200)
+
+        class Async:
+            async def send(self, req):
+                await asyncio.sleep(0.03)
+                return SimpleNamespace(status_code=200)
+
+        async def run():
+            req = request(b'{"max_tokens":12}')
+            client = Async()
+            first = asyncio.create_task(client.send(req))
+            waiter = asyncio.create_task(client.send(req))
+            await asyncio.sleep(0)
+            waiter.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await waiter
+            await first
+            results = await asyncio.gather(*(client.send(req) for _ in range(6)))
+            self.assertEqual(len(results), 6)
+            Sync().send(req)
+
+        output = io.StringIO()
+        sdk = SimpleNamespace(DefaultHttpxClient=Sync, DefaultAsyncHttpxClient=Async)
+        with (
+            patch.dict(sys.modules, openai=sdk),
+            redirect_stdout(output),
+            trace_requests(max_inflight=3, ramp=True),
+        ):
+            asyncio.run(asyncio.wait_for(run(), timeout=3))
+        report = json.loads(output.getvalue().split("MMSTAR_REQUEST_AUDIT ")[1])
+        self.assertEqual(report["http_attempts"], 8)
+        self.assertEqual(report["peak_client_inflight"], 3)

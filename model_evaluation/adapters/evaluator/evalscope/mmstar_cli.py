@@ -85,6 +85,9 @@ if __name__ == "__main__":
     if sys.argv[1:2] == ["--expected-generation"]:
         expected_generation = json.loads(sys.argv[2])
         del sys.argv[1:3]
+    ramp = sys.argv[1:2] == ["--ramp-concurrency"]
+    if ramp:
+        del sys.argv[1]
     adapter, run_cmd = native_runtime(version("evalscope"))
     if sys.argv[1:2] != ["eval"] or sys.argv.count("--datasets") != 1:
         raise SystemExit("MMStar wrapper requires an MMStar eval invocation")
@@ -109,6 +112,6 @@ if __name__ == "__main__":
         .get("enable_thinking")
     )
     workers = int(sys.argv[sys.argv.index("--eval-batch-size") + 1])
-    with trace_requests(expected, expected_generation, max_inflight=workers):
+    with trace_requests(expected, expected_generation, max_inflight=workers, ramp=ramp):
         status = run_cmd()
     raise SystemExit(status)

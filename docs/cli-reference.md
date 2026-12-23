@@ -74,6 +74,35 @@ parallel runs to start without reclaiming an active probe. The probes do not
 reserve devices or service ports. A running serial controller holds the host
 lease exclusively, so run these probes after it finishes.
 
+## Filling free devices
+
+Use one queue per host and a dedicated directory on a filesystem with working
+file locks. Pass prechecked managed single-run plans in priority order. Include
+only uncovered targets that passed their smoke tests. The queue accepts one
+plan per device vendor and model experiment ID, falling back to the model ID.
+
+```sh
+eval-manager run-queue plans/first.json plans/second.json plans/third.json \
+  --queue-dir work/first-pass --workers 2 --idle-timeout 600
+```
+
+The controller skips busy claims and fills a free worker as soon as a run
+finishes. Each worker uses the normal parallel orchestrator with separate
+`<queue-dir>/<plan-id>/results` and `cache` directories. Provision offline
+inputs before dispatch. A placement policy also triggers a live memory and
+health check before allocation. The worker rechecks under lease before service
+startup. A frozen plan keeps its selected devices, port and generation settings.
+
+Inspect `queue.json` for each plan's state. The idle timeout defaults to zero,
+which leaves pending work for a later invocation when only busy targets remain.
+Run the same command to resume pending plans. The controller verifies saved
+successful products and leaves failed runs for inspection. Exit code 3 means
+some plans failed or remain pending. A second controller, changed plan set or
+interrupted `running` entry blocks replay. Reconcile live processes and results
+first, then use a fresh directory for verified remaining work. Separate queues
+do not share completion history. Queue success requires a valid run product.
+Apply benchmark-specific full sample and quality checks before counting coverage.
+
 ## Matrix lifecycle
 
 | Command | Purpose |

@@ -128,6 +128,7 @@ class RecommendedSamplingTests(unittest.TestCase):
                 self.assertEqual(protocol["version"], 3)
                 self.assertEqual(protocol["generation"], GENERATION)
                 argv = process["argv"]
+                self.assertNotIn("--ramp-concurrency", argv)
                 self.assertEqual("--native-prompt" in argv, thinking)
                 self.assertEqual(argv[argv.index("--eval-batch-size") + 1], "1")
                 expected = {**GENERATION, "max_tokens": 32768 if thinking else 16384}
@@ -304,8 +305,8 @@ class RecommendedSamplingTests(unittest.TestCase):
                 impl.plan_evaluate(inputs, {})
             probe.assert_not_called()
             params["execution_mode"] = "throughput"
-            evidence = impl.plan_evaluate(inputs, {})["process"]["metadata"][
-                "comparison_evaluator"
-            ]
+            process = impl.plan_evaluate(inputs, {})["process"]
+            self.assertIn("--ramp-concurrency", process["argv"])
+            evidence = process["metadata"]["comparison_evaluator"]
             self.assertEqual(evidence["requested_eval_batch_size"], 4)
             self.assertEqual(evidence["eval_batch_size"], 3)

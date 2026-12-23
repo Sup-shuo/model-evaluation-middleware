@@ -155,17 +155,27 @@ def _evidence(sample, ids):
     return {"vendor": sample.get("vendor"), "devices": rows}
 
 
-def recheck_placement(orchestrator, context):
-    policy = context.plan["run_spec"]["overrides"]["placement"]
-    device = context.resolved_platform["device"]
-    ids = context.platform["device"]["devices"]
-    client = orchestrator.registry.get("device", context.platform["device"]["adapter"])
-    samples = _samples(client, context.platform, planning=False)
+def sample_placement(registry, platform, device, policy):
+    ids = platform["device"]["devices"]
+    client = registry.get("device", platform["device"]["adapter"])
+    samples = _samples(client, platform, planning=False)
     eligible = ids in ranked_candidates(ids, samples, policy)
     passed = (
         eligible
         and [row["id"] for row in device["devices"]] == ids
         and samples[0]["vendor"] == device["vendor"]
+    )
+    return passed, samples
+
+
+def recheck_placement(orchestrator, context):
+    policy = context.plan["run_spec"]["overrides"]["placement"]
+    ids = context.platform["device"]["devices"]
+    passed, samples = sample_placement(
+        orchestrator.registry,
+        context.platform,
+        context.resolved_platform["device"],
+        policy,
     )
     atomic_json(
         context.run_dir / "config" / "placement.json",

@@ -210,6 +210,19 @@ def build_parser() -> argparse.ArgumentParser:
         help="Allow disjoint runs to overlap using shared host and exclusive resource leases",
     )
 
+    queue = commands.add_parser(
+        "run-queue", help="Fill free slots with frozen managed plans"
+    )
+    queue.add_argument("plans", nargs="+")
+    queue.add_argument("--queue-dir", required=True)
+    queue.add_argument("--workers", type=int, required=True)
+    queue.add_argument(
+        "--idle-timeout",
+        type=int,
+        default=0,
+        help="Seconds to wait when only busy targets remain",
+    )
+
     matrix_validate = commands.add_parser("matrix-validate")
     matrix_validate.add_argument("matrix")
 
