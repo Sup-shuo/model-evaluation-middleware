@@ -1,7 +1,8 @@
 {
   "adapter_api": "1.0",
   "implementation": {
-    "language": "python"
+    "language": "python",
+    "local_ipc": true
   },
   "kind": "backend",
   "name": "vllm",
@@ -70,5 +71,5 @@
     "parameters_schema": "user_parameters.schema.json",
     "schema_version": "1.0"
   },
-  "version": "1.8.0"
+  "version": "1.8.1"
 }

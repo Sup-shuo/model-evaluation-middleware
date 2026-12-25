@@ -160,10 +160,20 @@ def sample_placement(registry, platform, device, policy):
     client = registry.get("device", platform["device"]["adapter"])
     samples = _samples(client, platform, planning=False)
     eligible = ids in ranked_candidates(ids, samples, policy)
+    expected = {d["id"]: d["uuid"] for d in device["devices"] if d.get("uuid")}
     passed = (
         eligible
         and [row["id"] for row in device["devices"]] == ids
         and samples[0]["vendor"] == device["vendor"]
+        and all(
+            expected.items()
+            <= {
+                r["id"]: r.get("uuid")
+                for r in sample["devices"]
+                if isinstance(r, dict) and r.get("id") in ids
+            }.items()
+            for sample in samples
+        )
     )
     return passed, samples
 

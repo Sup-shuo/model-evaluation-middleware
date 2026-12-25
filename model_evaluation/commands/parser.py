@@ -217,6 +217,13 @@ def build_parser() -> argparse.ArgumentParser:
     queue.add_argument("--queue-dir", required=True)
     queue.add_argument("--workers", type=int, required=True)
     queue.add_argument(
+        "--startup-retries",
+        type=int,
+        default=1,
+        choices=range(6),
+        help="Extra attempts for transient startup failures before evaluation (default 1)",
+    )
+    queue.add_argument(
         "--idle-timeout",
         type=int,
         default=0,

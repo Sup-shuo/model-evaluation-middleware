@@ -121,6 +121,8 @@ def _plan_evaluation(
 
 def _run_evaluator(orchestrator, context: RunContext, process: dict) -> dict:
     orchestrator._status(context.run_dir, "EVALUATING")
+    # Sticky across service restarts, unlike the per-segment return code.
+    context.evaluation_started = True
     started_at = iso_now(context.plan)
     clock = time.monotonic()
     completed = orchestrator.pm.run(process)

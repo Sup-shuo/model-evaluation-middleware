@@ -66,6 +66,7 @@ def finalize_run(
     backend_handle,
     backend_shutdown: dict | None,
     evaluator_returncode: int | None,
+    backend_scratch: Path | None = None,
 ) -> tuple[BaseException | None, str | None]:
     """Close a run exactly once and return the final primary failure."""
     orchestrator._status_best_effort(run_dir, "CLEANING")
@@ -98,6 +99,18 @@ def finalize_run(
                     pass
                 if isinstance(failure, ModelEvalError):
                     failure.details.setdefault("cleanup_status", "incomplete")
+
+    if backend_scratch is not None and cleanup["status"] == "clean":
+        try:
+            shutil.rmtree(backend_scratch)
+        except OSError as exc:
+            cleanup["status"] = "incomplete"
+            orchestrator._append_core_error(run_dir, "CLEANING", exc)
+            if failure is None:
+                failure = CleanupCriticalError(
+                    "could not release backend scratch directory"
+                )
+                failure_stage = "CLEANING"
 
     secondary_cleanup = (
         getattr(failure, "_model_eval_cleanup_error", None)

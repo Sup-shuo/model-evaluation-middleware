@@ -66,6 +66,12 @@ def _revalidate_managed_platform(
     )
     wanted = {device["id"] for device in expected["device"]["devices"]}
     got = {device["id"] for device in current_device["devices"]}
+    uuids = {d["id"]: d.get("uuid") for d in current_device["devices"]}
+    if any(
+        d.get("uuid") and d["uuid"] != uuids.get(d["id"])
+        for d in expected["device"]["devices"]
+    ):
+        raise CompatibilityError("device UUID changed after planning")
     if current_device["vendor"] != expected["device"]["vendor"] or got != wanted:
         raise CompatibilityError(
             "device facts changed after planning: expected vendor/devices="

@@ -2,23 +2,20 @@ from __future__ import annotations
 
 import csv
 import io
+import re
 import shutil
 import subprocess
 
 from model_evaluation.sdk.runtime import AdapterError
 
 
-def _rows(timeout=2.0):
+def _query(args, timeout):
     exe = shutil.which("nvidia-smi")
     if not exe:
         raise AdapterError("DEPENDENCY_MISSING", "nvidia-smi not found")
     try:
         p = subprocess.run(
-            [
-                exe,
-                "--query-gpu=index,name,memory.total,uuid",
-                "--format=csv,noheader,nounits",
-            ],
+            [exe, *args],
             text=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -35,12 +32,38 @@ def _rows(timeout=2.0):
             f"nvidia-smi failed: {p.stderr.strip()}",
             retryable=True,
         )
-    return [r for r in csv.reader(io.StringIO(p.stdout)) if r]
+    return p.stdout
+
+
+def _links(output):
+    lines = re.sub(r"\x1b\[[0-9;]*m", "", output).splitlines()
+    rows = [line.split() for line in lines if line.strip()]
+    if not rows:
+        return {}
+    cols = [
+        (i, key[3:]) for i, key in enumerate(rows[0], 1) if re.fullmatch(r"GPU\d+", key)
+    ]
+    return {
+        row[0][3:]: {key: row[i] for i, key in cols if i < len(row)}
+        for row in rows[1:]
+        if re.fullmatch(r"GPU\d+", row[0])
+    }
+
+
+def _rows(timeout=2.0, *, live=False):
+    fields = "index,name,memory.total,uuid"
+    if live:
+        fields += ",memory.free,memory.used,utilization.gpu,ecc.errors.uncorrected.volatile.total"
+    raw = _query(["--query-gpu=" + fields, "--format=csv,noheader,nounits"], timeout)
+    return [r for r in csv.reader(io.StringIO(raw)) if r]
 
 
 def probe(i, c):
     requested = [str(x) for x in i.get("requested_devices", [])]
-    rows = _rows(float(c.get("timeout_seconds", 2)))
+    rows = _rows(
+        float(c.get("timeout_seconds", 2)),
+        live=c.get("execution_revalidation") or c.get("live_snapshot"),
+    )
     if not requested and rows:
         requested = [str(rows[0][0]).strip()]
     devices = []
@@ -56,7 +79,22 @@ def probe(i, c):
                 "uuid": uuid,
             }
         )
-    if requested and {d["id"] for d in devices} != set(requested):
+        if len(r) >= 8:
+            free, used, load, ecc = (s.strip() for s in r[4:8])
+            devices[-1].update(
+                total_memory_mb=int(float(mem)),
+                free_memory_mb=int(free) if free.isdecimal() else None,
+                used_memory_mb=int(used) if used.isdecimal() else None,
+                utilization_percent=int(load) if load.isdecimal() else None,
+                health="OK"
+                if ecc == "0"
+                else "UNKNOWN"
+                if not ecc.isdecimal()
+                else "ERROR",
+            )
+    if requested and (
+        {d["id"] for d in devices} != set(requested) or len(devices) != len(requested)
+    ):
         raise AdapterError(
             "RESOURCE_UNAVAILABLE", f"requested NVIDIA devices unavailable: {requested}"
         )
@@ -82,7 +120,15 @@ def visibility(i, c):
 
 
 def snapshot(i, c):
-    return {"vendor": "nvidia", "devices": probe(i, c)["devices"]}
+    devices = probe(i, {**c, "live_snapshot": True})["devices"]
+    if len(devices) > 1:
+        try:
+            links = _links(_query(["topo", "-m"], float(c.get("timeout_seconds", 2))))
+        except AdapterError:
+            links = {}  # No dual-device placement without verified bidirectional links.
+        for row in devices:
+            row["links"] = links.get(row["id"], {})
+    return {"vendor": "nvidia", "devices": devices}
 
 
 OPERATIONS = {"probe": probe, "visibility": visibility, "snapshot": snapshot}

@@ -64,7 +64,9 @@ class RunContext:
     started_at: str
     stale_recovery: list[dict[str, Any]] = field(default_factory=list)
     backend_handle: Any = None
+    backend_scratch: Path | None = None
     backend_shutdown: dict[str, Any] | None = None
+    evaluation_started: bool = False
     evaluator_returncode: int | None = None
     resolved_platform: dict[str, Any] | None = None
     runtime_versions: dict[str, Any] = field(default_factory=dict)

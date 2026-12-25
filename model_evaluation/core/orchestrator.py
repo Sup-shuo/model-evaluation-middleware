@@ -178,7 +178,8 @@ class Orchestrator:
                 last = exc
                 time.sleep(min(0.5, max(0.0, deadline - time.monotonic())))
         raise ProcessError(
-            f"service readiness timeout after {timeout_seconds}s: {last}"
+            f"service readiness timeout after {timeout_seconds}s: {last}",
+            details={"reason": "readiness_timeout"},
         ) from last
 
     def _runtime_versions_base(

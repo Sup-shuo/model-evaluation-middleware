@@ -83,7 +83,7 @@ plan per device vendor and model experiment ID, falling back to the model ID.
 
 ```sh
 eval-manager run-queue plans/first.json plans/second.json plans/third.json \
-  --queue-dir work/first-pass --workers 2 --idle-timeout 600
+  --queue-dir work/first-pass --workers 2 --idle-timeout 600 --startup-retries 1
 ```
 
 The controller skips busy claims and fills a free worker as soon as a run
@@ -92,6 +92,32 @@ finishes. Each worker uses the normal parallel orchestrator with separate
 inputs before dispatch. A placement policy also triggers a live memory and
 health check before allocation. The worker rechecks under lease before service
 startup. A frozen plan keeps its selected devices, port and generation settings.
+Include eligible single-device plans alongside larger ones so that a blocked
+multi-device plan can yield to work that fits. NVIDIA placement checks free
+memory, utilization and volatile uncorrectable ECC readings. Dual placement
+also requires the configured topology label in both directions. Missing health
+or link evidence disqualifies that placement. Device UUIDs, when supplied,
+must remain consistent with the plan across container and driver views.
+
+Managed vLLM runs probe a private Unix socket directory under the host
+runtime root. Choose a short, local, writable runtime root shared by all
+controllers on the host. The backend uses this directory for temporary files,
+RPC sockets and compilation by default. An explicit compile cache partition
+still takes precedence. A write/read probe checks each compilation directory.
+Dataset and Hugging Face cache locations are independent. The controller removes
+the private directory after clean shutdown and keeps it if cleanup is incomplete.
+
+The queue records a failure category, stage and run directory when available.
+For transient storage or explicitly retryable resource and backend errors,
+`--startup-retries` permits 0–5 extra attempts (default 1). Allocated runs
+require a verified failure product and clean shutdown before a retry. Retries
+wait 2, 4, 8, 16 and at most 30 seconds inside the current controller. Fresh
+plans get priority during this delay. Each retry preserves the previous run
+and appends its failure to `history`. Readiness timeouts and failures after
+evaluation starts, including later service segments, require inspection.
+Conflicting plans stay pending after incomplete cleanup or uncertain ownership.
+These rules apply to `run-queue`. Independent launch scripts manage their own
+lifecycles. No background scheduler is installed.
 
 Inspect `queue.json` for each plan's state. The idle timeout defaults to zero,
 which leaves pending work for a later invocation when only busy targets remain.

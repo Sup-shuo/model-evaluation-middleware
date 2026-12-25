@@ -3,6 +3,7 @@ from __future__ import annotations
 import errno
 import json
 import stat
+import tempfile
 import time
 from pathlib import Path
 
@@ -262,8 +263,11 @@ def _cache_env(params, c):
     compile_path = c.get("compile_cache_path")
     if params.get("compile_cache_root") and not compile_path and not c.get("doctor"):
         raise AdapterError("CONFIG_INVALID", "missing managed compile cache partition")
-    if compile_path or parallel:
-        root = Path(compile_path or parallel)
+    scratch = c.get("local_scratch")
+    if scratch:
+        env.update(TMPDIR=scratch, VLLM_RPC_BASE_PATH=scratch)
+    if compile_path or scratch or parallel:
+        root = Path(compile_path or scratch or parallel)
         directories = {
             "VLLM_CACHE_ROOT": root / "vllm",
             "TRITON_CACHE_DIR": root / "triton",
@@ -272,6 +276,21 @@ def _cache_env(params, c):
         }
         if compile_path and any(path.is_symlink() for path in directories.values()):
             raise AdapterError("CONFIG_INVALID", "compile cache directory is a symlink")
+        if scratch and not c.get("preflight"):
+            for path in directories.values():
+                try:
+                    path.mkdir(parents=True, exist_ok=True)
+                    with tempfile.NamedTemporaryFile(dir=path) as probe:
+                        probe.write(b"ok")
+                        probe.seek(0)
+                        if probe.read() != b"ok":
+                            raise OSError(errno.EIO, "cache readback failed")
+                except OSError as exc:
+                    raise AdapterError(
+                        "DEPENDENCY_MISSING",
+                        f"unusable compile cache: {path}",
+                        details={"path": str(path), "errno": exc.errno},
+                    ) from exc
         env.update({name: str(path) for name, path in directories.items()})
     return env
 
@@ -616,7 +635,11 @@ def plan_preflight(i, c):
             ).lower(),
         }
     }
-    if c.get("parallel_cache_root") or c.get("compile_cache_path"):
+    if (
+        c.get("parallel_cache_root")
+        or c.get("compile_cache_path")
+        or c.get("local_scratch")
+    ):
         env["set"].update(_cache_env(params, c))
     if bool(c.get("offline", False) or i.get("network_policy") == "offline"):
         env["set"].update(

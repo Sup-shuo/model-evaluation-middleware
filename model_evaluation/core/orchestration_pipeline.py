@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import copy
+import socket
+import tempfile
+from pathlib import Path
 
 from model_evaluation.core.compatibility import evaluate, facts_from_environment
 from model_evaluation.core.config.platform import adapter_parameters
@@ -277,7 +280,10 @@ def _check_device_memory(orchestrator, context: RunContext) -> None:
         row["id"] for row in current["devices"]
     } != set(selected):
         raise CompatibilityError("device selection changed before backend startup")
+    expected = {row["id"]: row.get("uuid") for row in device["devices"]}
     for row in current["devices"]:
+        if expected[row["id"]] and row.get("uuid") != expected[row["id"]]:
+            raise CompatibilityError("device UUID changed before backend startup")
         free, total = row.get("free_memory_mb"), row.get("total_memory_mb")
         if type(free) not in (int, float) or type(total) not in (int, float):
             continue
@@ -300,6 +306,20 @@ def start_service(orchestrator, context: RunContext) -> None:
     deployment = context.deployment
     backend = orchestrator.registry.get("backend", deployment["backend"]["adapter"])
     adapter_context = {"workspace": str(context.run_dir), "offline": context.offline}
+    if (
+        context.mode == "managed"
+        and backend.identity.manifest.get("implementation", {}).get("local_ipc") is True
+    ):
+        if context.backend_scratch is None:
+            context.backend_scratch = Path(
+                tempfile.mkdtemp(prefix="ipc-", dir=orchestrator.resources.runtime_root)
+            )
+            # Test the actual filesystem and leave room for UUID-based socket names.
+            probe = context.backend_scratch / ("x" * 40)
+            with socket.socket(socket.AF_UNIX) as sock:
+                sock.bind(str(probe))
+            probe.unlink()
+        adapter_context["local_scratch"] = str(context.backend_scratch)
     if "placement" in context.plan["run_spec"].get("overrides", {}):
         adapter_context["placement"] = True
     if (deployment.get("parameters") or {}).get("compile_cache_root"):

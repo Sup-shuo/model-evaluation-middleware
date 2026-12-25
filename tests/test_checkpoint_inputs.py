@@ -154,6 +154,38 @@ class CheckpointTests(unittest.TestCase):
         self.specs["benchmark"] = {"id": "bbh"}
         check_plan_inputs(self.registry, self.plan)
 
+    def test_broken_processor_view_is_not_hidden_by_fallback(self):
+        self.shard("model.safetensors", "vision")
+        path = self.root / "processor_config.json"
+        path.touch()
+        with self.assertRaisesRegex(AdapterExecutionError, "processor_config.json"):
+            check_plan_inputs(self.registry, self.plan)
+        path.unlink()
+        path.symlink_to("missing.json")
+        with self.assertRaisesRegex(AdapterExecutionError, "processor_config.json"):
+            check_plan_inputs(self.registry, self.plan)
+
+    def test_private_compile_cache_and_ipc_leave_inputs_in_place(self):
+        scratch = self.root / "private"
+        scratch.mkdir()
+        ctx = {
+            "local_scratch": str(scratch),
+            "parallel_cache_root": str(self.root / "shared"),
+        }
+        env = impl._cache_env({}, ctx)
+        self.assertEqual(env["TMPDIR"], env["VLLM_RPC_BASE_PATH"])
+        self.assertEqual(env["VLLM_RPC_BASE_PATH"], str(scratch))
+        self.assertEqual(env["HF_HOME"], str(self.root / "shared/huggingface"))
+        self.assertEqual(list((scratch / "triton").iterdir()), [])
+        self.assertEqual(env["TRITON_CACHE_DIR"], str(scratch / "triton"))
+        override = self.root / "compile"
+        env = impl._cache_env({}, {**ctx, "compile_cache_path": str(override)})
+        self.assertEqual(env["VLLM_CACHE_ROOT"], str(override / "vllm"))
+        (override / "vllm").rmdir()
+        (override / "vllm").touch()
+        with self.assertRaisesRegex(AdapterError, "unusable compile cache"):
+            impl._cache_env({}, {**ctx, "compile_cache_path": str(override)})
+
     def test_readme_only_rejected_before_serial_and_parallel_locks(self):
         (self.root / "config.json").unlink()
         (self.root / "README.md").write_text("A repository placeholder")

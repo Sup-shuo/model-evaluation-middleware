@@ -159,7 +159,12 @@ def _handle_plan_or_run(args: argparse.Namespace, app: Application) -> bool:
         from model_evaluation.commands.queue import run_queue
 
         rows = run_queue(
-            app, args.plans, args.queue_dir, args.workers, args.idle_timeout
+            app,
+            args.plans,
+            args.queue_dir,
+            args.workers,
+            args.idle_timeout,
+            args.startup_retries,
         )
         dump(rows)
         if any(row["status"] != "success" for row in rows.values()):

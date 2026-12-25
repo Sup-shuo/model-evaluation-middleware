@@ -127,10 +127,15 @@ def _execute_allocated_run(
             backend_handle=context.backend_handle,
             backend_shutdown=context.backend_shutdown,
             evaluator_returncode=context.evaluator_returncode,
+            backend_scratch=context.backend_scratch,
         )
     if failure is not None:
         if isinstance(failure, ModelEvalError):
-            failure.details.setdefault("run_dir", str(run_dir))
+            failure.details["run_dir"] = str(run_dir)
+        # This marker belongs to the controller, never to an adapter. A new
+        # SERVICE_STARTING after an evaluator segment is not a fresh startup.
+        failure._model_eval_run_dir = run_dir
+        failure._model_eval_before_evaluation = not context.evaluation_started
         raise failure
     return run_dir
 

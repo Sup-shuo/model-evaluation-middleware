@@ -49,9 +49,10 @@ def read_file(path: Path):
         with path.open("rb") as stream:
             yield stream
     except (OSError, ValueError, BadZipFile, RecursionError) as exc:
-        raise CheckpointInputError(
-            f"{path}: {exc}", details={"path": str(path)}
-        ) from exc
+        details = {"path": str(path)}
+        if isinstance(exc, OSError) and exc.errno is not None:
+            details["errno"] = exc.errno
+        raise CheckpointInputError(f"{path}: {exc}", details=details) from exc
 
 
 def json_object(path: Path, *, loads=json_loads_strict) -> dict:
@@ -409,16 +410,29 @@ def processor(root: Path) -> None:
     errors = []
     for name in ("processor_config.json", "preprocessor_config.json"):
         path = root / name
+        # Missing optional files may fall back. A present but unreadable
+        # processor can still be selected by the loader and break startup.
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            raise CheckpointInputError(
+                f"{path}: {exc}", details={"path": str(path), "errno": exc.errno}
+            ) from exc
         try:
             config = json_object(path)
+        except CheckpointInputError as exc:
+            raise CheckpointInputError(
+                f"image_processor configuration: {exc}", details=exc.details
+            ) from exc
+        if name == "processor_config.json":
             embedded = config.get("image_processor")
-            if name == "preprocessor_config.json" or (
-                isinstance(embedded, dict) and embedded
-            ):
+            if isinstance(embedded, dict) and embedded:
                 return
             errors.append(f"{path}: no embedded image_processor")
-        except CheckpointInputError as exc:
-            errors.append(str(exc))
+        else:
+            return
     raise CheckpointInputError(
         f"{root}: no readable image processor configuration ({'; '.join(errors)})",
         details={"path": str(root)},

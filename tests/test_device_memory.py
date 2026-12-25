@@ -5,14 +5,37 @@ from unittest.mock import Mock, patch
 
 from model_evaluation.adapters.device.metax import impl as metax
 from model_evaluation.adapters.device.mthreads import impl as mthreads
+from model_evaluation.adapters.device.nvidia import impl as nvidia
 from model_evaluation.core.errors import CompatibilityError, ResourceError
 from model_evaluation.core.orchestration_pipeline import start_service
+from model_evaluation.core.placement_candidates import ranked_candidates
 from model_evaluation.core.run_diagnostics import error_record
 from model_evaluation.core.run_lifecycle import RunContext
 from model_evaluation.core.schema.validator import SchemaStore
 
 
 class MemoryProbeTests(unittest.TestCase):
+    def test_nvidia_device_snapshots_do_not_depend_on_driver_pids(self):
+        usage = "0, GPU, 8192, GPU-a, 6000, 2100, 0, 0\n1, GPU, 8192, GPU-b, 6000, 2100, 0, 0\n"
+        topology = "\t\033[4mGPU0 GPU1 NIC0\033[0m\nGPU0 X NV12 SYS\nGPU1 NV12 X SYS\n"
+        policy = {
+            "single_fraction": 0.9,
+            "dual_fraction": 0.5,
+            "reserve_mib": 512,
+            "required_link": "NV12",
+        }
+        for raw, links, expected in [
+            (usage, topology, [["0", "1"]]),
+            (usage, topology.replace("GPU1 NV12", "GPU1 SYS"), []),
+            (usage.replace("0, 0\n", "0, [N/A]\n"), topology, []),
+            (usage.replace("0, 0\n", "80, 0\n"), topology, []),
+        ]:
+            with patch.object(nvidia, "_query", side_effect=[raw, links]):
+                obs = nvidia.snapshot({"requested_devices": ["0", "1"]}, {})
+            self.assertEqual(
+                ranked_candidates(["0", "1"], [obs, obs], policy), expected
+            )
+
     def check_memory(self, descriptor, free, used):
         SchemaStore(Path("model_evaluation/schemas")).validate(
             "device_descriptor", descriptor
