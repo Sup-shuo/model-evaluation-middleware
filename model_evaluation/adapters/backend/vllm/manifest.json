@@ -55,17 +55,21 @@
       "requires_root": true
     },
     "worker_local_parameters": [
+      "allow_cpu_offload",
       "api_model_name",
       "cache_root",
       "compile_cache_root",
       "compile_cache_profile",
       "cwd",
       "dependency_probe_timeout_seconds",
+      "engine_iteration_timeout_seconds",
+      "execute_model_timeout_seconds",
       "executable",
       "gpu_memory_utilization",
       "model_probe_timeout_seconds",
       "port",
       "ready_timeout_seconds",
+      "rpc_timeout_ms",
       "shutdown_timeout_seconds"
     ],
     "parameters_schema": "user_parameters.schema.json",

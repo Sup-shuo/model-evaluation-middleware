@@ -169,10 +169,61 @@ def _extra(params, dp, *, parallel=False, placement=False):
     remaining = iter(extra)
     passthrough = []
     quantization = None
+    allow_cpu_offload = bool(params.get("allow_cpu_offload", False))
     for arg in remaining:
         raw_flag, sep, value = arg.partition("=")
         # Match vLLM's underscore and dotted JSON forms, and argparse's long abbreviations.
         flag = raw_flag.split(".", 1)[0].replace("_", "-")
+        if flag == "--device":
+            if not sep:
+                value = next(remaining, "")
+                if not value or value.startswith("-"):
+                    raise AdapterError("CONFIG_INVALID", "--device requires a value")
+            if value.strip().lower() == "cpu":
+                raise AdapterError(
+                    "CONFIG_CONFLICT",
+                    "managed vLLM requires accelerator inference; --device cpu is not allowed",
+                )
+            passthrough.extend([raw_flag, value] if not sep else [arg])
+            continue
+        if flag == "--cpu-offload-gb":
+            if not sep:
+                value = next(remaining, "")
+                if not value or value.startswith("-"):
+                    raise AdapterError(
+                        "CONFIG_INVALID", "--cpu-offload-gb requires a number"
+                    )
+            try:
+                offload_gb = float(value)
+            except ValueError as exc:
+                raise AdapterError(
+                    "CONFIG_INVALID", "--cpu-offload-gb requires a number"
+                ) from exc
+            if offload_gb < 0:
+                raise AdapterError(
+                    "CONFIG_INVALID", "--cpu-offload-gb must be non-negative"
+                )
+            if offload_gb > 0 and not allow_cpu_offload:
+                raise AdapterError(
+                    "CONFIG_CONFLICT",
+                    "CPU weight offload is disabled by default; allocate enough accelerator devices or set allow_cpu_offload=true explicitly",
+                )
+            passthrough.extend([raw_flag, value] if not sep else [arg])
+            continue
+        if flag == "--offload-backend":
+            if not sep:
+                value = next(remaining, "")
+                if not value or value.startswith("-"):
+                    raise AdapterError(
+                        "CONFIG_INVALID", "--offload-backend requires a value"
+                    )
+            if not allow_cpu_offload:
+                raise AdapterError(
+                    "CONFIG_CONFLICT",
+                    "CPU weight offload is disabled by default; allocate enough accelerator devices or set allow_cpu_offload=true explicitly",
+                )
+            passthrough.extend([raw_flag, value] if not sep else [arg])
+            continue
         if raw_flag.replace("_", "-") == "--max-num-batched-tokens":
             if batch_tokens is not None:
                 raise AdapterError(
@@ -245,6 +296,31 @@ def _extra(params, dp, *, parallel=False, placement=False):
                 f"bitsandbytes loader conflicts with quantization={quantization}",
             )
     return passthrough, load_format, batch_tokens
+
+
+def _runtime_timeout_env(params):
+    env = {}
+    float_keys = (
+        ("execute_model_timeout_seconds", "VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS"),
+        ("engine_iteration_timeout_seconds", "VLLM_ENGINE_ITERATION_TIMEOUT_S"),
+    )
+    for key, env_name in float_keys:
+        if key not in params or params[key] is None:
+            continue
+        value = params[key]
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+            raise AdapterError("CONFIG_INVALID", f"{key} must be a positive number")
+        env[env_name] = (
+            str(int(value)) if float(value).is_integer() else str(float(value))
+        )
+    if "rpc_timeout_ms" in params and params["rpc_timeout_ms"] is not None:
+        value = params["rpc_timeout_ms"]
+        if type(value) is not int or value < 1:
+            raise AdapterError(
+                "CONFIG_INVALID", "rpc_timeout_ms must be a positive integer"
+            )
+        env["VLLM_RPC_TIMEOUT"] = str(value)
+    return env
 
 
 def _cache_env(params, c):
@@ -340,6 +416,7 @@ def requirements(i, c):
             )
         dp = _data_parallel_size(params)
         _extra(params, dp, placement=bool(c.get("placement")))
+        _runtime_timeout_env(params)
         tp = int(params.get("tensor_parallel_size", 1))
         if tp < 1:
             raise AdapterError("CONFIG_INVALID", "tensor_parallel_size must be >= 1")
@@ -508,6 +585,7 @@ def plan_start(i, c):
         }
     }
     env["set"].update(_cache_env(params, c))
+    env["set"].update(_runtime_timeout_env(params))
     offline = bool(c.get("offline", False) or i.get("network_policy") == "offline")
     if offline:
         env["set"].update(
@@ -641,6 +719,7 @@ def plan_preflight(i, c):
         or c.get("local_scratch")
     ):
         env["set"].update(_cache_env(params, c))
+    env["set"].update(_runtime_timeout_env(params))
     if bool(c.get("offline", False) or i.get("network_policy") == "offline"):
         env["set"].update(
             {

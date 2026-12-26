@@ -7,9 +7,14 @@ import argparse
 import importlib.metadata
 import inspect
 import json
+import os
 import platform
 import sys
 from pathlib import Path
+
+# Prevent third-party kernel packages imported during config preflight from
+# spawning detached background build workers inside the owned process group.
+os.environ.setdefault("HUMMING_DISABLE_PARALLEL_BUILD", "1")
 
 _DTYPES = {"bf16", "bfloat16", "fp16", "float16", "half", "fp32", "float32"}
 

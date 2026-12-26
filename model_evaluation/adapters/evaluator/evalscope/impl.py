@@ -394,6 +394,7 @@ def plan_evaluate(i, c):
             model_id,
             verify_text=bool(mmstar),
             enable_thinking=thinking == "enabled" if thinking else None,
+            timeout=float(params.get("preflight_timeout_seconds", 60.0)),
         )
 
     output = Path(i["output_root"]).resolve()

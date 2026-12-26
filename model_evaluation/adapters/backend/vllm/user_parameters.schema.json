@@ -7,6 +7,10 @@
     "compile_cache_profile": ["compile_cache_root"]
   },
   "properties": {
+    "allow_cpu_offload": {
+      "description": "Explicitly allow positive --cpu-offload-gb or --offload-backend in managed vLLM extra_args.",
+      "type": "boolean"
+    },
     "compile_cache_root": {"type": "string", "pattern": "^/."},
     "compile_cache_profile": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$"},
     "thinking_mode": {"enum": ["required"]},
@@ -44,6 +48,16 @@
     "dtype": {
       "minLength": 1,
       "type": "string"
+    },
+    "engine_iteration_timeout_seconds": {
+      "description": "Set VLLM_ENGINE_ITERATION_TIMEOUT_S for managed vLLM engine steps.",
+      "exclusiveMinimum": 0,
+      "type": "number"
+    },
+    "execute_model_timeout_seconds": {
+      "description": "Set VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS for managed vLLM workers.",
+      "exclusiveMinimum": 0,
+      "type": "number"
     },
     "executable": {
       "minLength": 1,
@@ -114,6 +128,11 @@
     "ready_timeout_seconds": {
       "exclusiveMinimum": 0,
       "type": "number"
+    },
+    "rpc_timeout_ms": {
+      "description": "Set VLLM_RPC_TIMEOUT in milliseconds for managed vLLM IPC.",
+      "minimum": 1,
+      "type": "integer"
     },
     "seed": {
       "type": "integer",

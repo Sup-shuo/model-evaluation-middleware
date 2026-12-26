@@ -13,11 +13,23 @@ def require_chat_image(
     *,
     verify_text: bool = False,
     enable_thinking: bool | None = None,
+    timeout: float = 20.0,
 ) -> None:
+    if (
+        isinstance(timeout, bool)
+        or not isinstance(timeout, (int, float))
+        or timeout <= 0
+    ):
+        raise AdapterError(
+            "CONFIG_INVALID", "Image input preflight timeout must be a positive number"
+        )
+    timeout_seconds = float(timeout)
     question = "What color is the image? Reply with one word."
-    first = _probe(url, model, question, enable_thinking)
+    first = _probe(url, model, question, enable_thinking, timeout=timeout_seconds)
     if enable_thinking is not None:
-        opposite = _probe(url, model, question, not enable_thinking)
+        opposite = _probe(
+            url, model, question, not enable_thinking, timeout=timeout_seconds
+        )
         if first is None or opposite is None or first == opposite:
             raise AdapterError(
                 "COMPATIBILITY_ERROR",
@@ -31,6 +43,7 @@ def require_chat_image(
             model,
             "Inspect the whole picture carefully. " * 4 + question,
             enable_thinking,
+            timeout=timeout_seconds,
         )
         if first is None or second is None or second <= first:
             raise AdapterError(
@@ -42,7 +55,12 @@ def require_chat_image(
 
 
 def _probe(
-    url: str, model: str, question: str, enable_thinking: bool | None
+    url: str,
+    model: str,
+    question: str,
+    enable_thinking: bool | None,
+    *,
+    timeout: float = 20.0,
 ) -> int | None:
     payload = {
         "model": model,
@@ -61,7 +79,7 @@ def _probe(
     if enable_thinking is not None:
         payload["chat_template_kwargs"] = {"enable_thinking": enable_thinking}
     try:
-        _, reply = request_json(url, method="POST", payload=payload, timeout=20)
+        _, reply = request_json(url, method="POST", payload=payload, timeout=timeout)
     except AdapterError as exc:
         raise AdapterError(
             "COMPATIBILITY_ERROR", f"Image input preflight failed: {exc}"
